@@ -1,0 +1,6 @@
+{
+  "name": "ChromaLayer Studio",
+  "description": "Advanced single-page image and layer editor with Bezier vector selections, masking, dynamic independent effect layers, 5-preset brush engine, slicing tools, and ZIP export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
