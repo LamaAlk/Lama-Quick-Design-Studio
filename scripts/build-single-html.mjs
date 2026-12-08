@@ -1,10 +1,12 @@
 import { build as esbuild } from 'esbuild';
 import fs from 'fs';
+import JSZip from 'jszip';
 import path from 'path';
 
 const rootDir = process.cwd();
 const distAssetsDir = path.join(rootDir, 'dist', 'assets');
 const publicDir = path.join(rootDir, 'public');
+const docsDir = path.join(rootDir, 'docs');
 
 if (!fs.existsSync(distAssetsDir)) {
   throw new Error('dist/assets not found — run vite build first.');
@@ -42,21 +44,40 @@ const result = await esbuild({
 
 const jsCode = result.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 
+const bootstrapGuardScript = `window.__LAMA_STANDALONE__ = true;
+window.addEventListener('error', function (ev) {
+  var root = document.getElementById('root');
+  if (root && root.childElementCount === 0) {
+    root.innerHTML = '<div dir="rtl" style="min-height:100vh;display:flex;align-items:center;justify-content:center;background:#141418;color:#f4f4f5;font-family:system-ui,sans-serif;padding:24px;"><div style="max-width:460px;background:#1c1c22;border:1px solid #2e2e36;border-radius:12px;padding:20px;"><h2 style="margin:0 0 8px;font-size:16px;">تعذر تشغيل الاستوديو في المتصفح</h2><p style="margin:0 0 12px;font-size:13px;color:#a1a1aa;line-height:1.6;">حدّث الصفحة أو افتحها في متصفح حديث (Chrome / Safari / Edge).</p><pre dir="ltr" style="margin:0;padding:10px;border-radius:8px;background:#111115;color:#fca5a5;font-size:11px;overflow:auto;white-space:pre-wrap;">' + String(ev.message || 'Unknown startup error') + '</pre></div></div>';
+  }
+});`;
+
 const html = `<!doctype html>
-<html lang="ar">
+<html lang="ar" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#141418" />
   <title>Lama | Quick Design Studio</title>
-  <meta name="description" content="Lama | Quick Design Studio — Standalone Single-File HTML Image & Layer Editor" />
-  <style id="lama-standalone-css">${cssContent}</style>
+  <meta name="description" content="Lama | Quick Design Studio — Standalone Single-File HTML Image, Vector, 3D SVG, Color Filters & Material Forge Studio" />
+  <meta property="og:title" content="Lama | Quick Design Studio" />
+  <meta property="og:description" content="استوديو تصميم متكامل في ملف HTML واحد: طبقات، فلاتر واستبدال ألوان، قلم فيكتور، تدوير 3D SVG، وصانع متيريال SVG ثلاثي الطبقات حتى دقة 4K." />
+  <meta property="og:type" content="website" />
+  <style id="lama-standalone-css">${cssContent}
+  html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+  </style>
+  <script>${bootstrapGuardScript}</script>
 </head>
-<body class="bg-[var(--studio-bg)] text-[var(--studio-text)] antialiased overflow-hidden">
+<body class="bg-[var(--studio-bg)] text-[var(--studio-text)] antialiased overflow-hidden overscroll-none">
   <div id="root"></div>
   <script id="lama-standalone-js">${jsCode}</script>
 </body>
 </html>`;
 
+// 1) Write clean standalone HTML to public/ and dist/
 fs.mkdirSync(publicDir, { recursive: true });
 const outPublic = path.join(publicDir, 'lama-quick-design-studio.html');
 fs.writeFileSync(outPublic, html, 'utf8');
@@ -64,23 +85,52 @@ fs.writeFileSync(outPublic, html, 'utf8');
 const outDist = path.join(rootDir, 'dist', 'lama-quick-design-studio.html');
 fs.writeFileSync(outDist, html, 'utf8');
 
-const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
+// 2) Write clean GitHub Pages /docs folder (Deploy from branch: main / docs — zero build step!)
+fs.rmSync(docsDir, { recursive: true, force: true });
+fs.mkdirSync(docsDir, { recursive: true });
+fs.writeFileSync(path.join(docsDir, 'index.html'), html, 'utf8');
+fs.writeFileSync(path.join(docsDir, '404.html'), html, 'utf8');
+fs.writeFileSync(path.join(docsDir, '.nojekyll'), '', 'utf8');
 
-// Also generate a dedicated Save-to-Device downloader page so clicking the link saves directly to iPad/PC local storage
+// 3) Build ready-to-upload GitHub Pages ZIP (index.html + 404.html + .nojekyll + README.md)
+const zip = new JSZip();
+zip.file('index.html', html);
+zip.file('404.html', html);
+zip.file('.nojekyll', '');
+zip.file(
+  'README.md',
+  `# Lama | Quick Design Studio — GitHub Pages Ready
+
+## خطوات النشر السريع على GitHub Pages (بدون أخطاء بناء)
+1. أنشئ مستودعاً عاماً (**Public**) على GitHub (أو امسح الملفات القديمة في مستودعك الحالي).
+2. ارفع الملفات الموجودة داخل هذه الحزمة (\`index.html\` و \`404.html\` و \`.nojekyll\`) إلى الفرع \`main\`.
+3. افتح **Settings -> Pages -> Build and deployment**.
+4. اختر **Source: Deploy from a branch** ثم الفرع **main** والمجلد **/(root)** ثم اضغط **Save**.
+5. انتظر 30 إلى 60 ثانية ثم افتح رابط الموقع الكامل (\`https://<username>.github.io/<repo-name>/\`).
+`
+);
+const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+fs.writeFileSync(path.join(publicDir, 'github-pages-site.zip'), zipBuffer);
+fs.writeFileSync(path.join(rootDir, 'dist', 'github-pages-site.zip'), zipBuffer);
+
+const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
+const zipKb = (zipBuffer.byteLength / 1024).toFixed(1);
+
+// 4) Generate clean GitHub Pages & Device Download Center (/save-to-device.html)
 const downloaderHtml = `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>حفظ Lama | Quick Design Studio على جهازك</title>
+  <title>مركز تحميل ونشر Lama | Quick Design Studio على GitHub Pages</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100dvh;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #1f2023;
-      color: #f3f4f6;
+      background: #141418;
+      color: #f4f4f5;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -88,108 +138,101 @@ const downloaderHtml = `<!doctype html>
     }
     .card {
       width: 100%;
-      max-width: 440px;
-      background: #26282c;
-      border: 1px solid #383b43;
-      border-radius: 16px;
+      max-width: 560px;
+      background: #1c1c22;
+      border: 1px solid #2e2e38;
+      border-radius: 14px;
       padding: 24px;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
     }
-    h1 { margin: 0 0 8px; font-size: 19px; }
-    p { margin: 0 0 18px; font-size: 13.5px; color: #b6bcc8; line-height: 1.7; }
-    .btn {
+    h1 { margin: 0 0 6px; font-size: 19px; color: #ffffff; }
+    .sub { margin: 0 0 18px; font-size: 13px; color: #a1a1aa; line-height: 1.65; }
+    .actions { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .btn-primary {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       width: 100%;
-      padding: 13px 18px;
-      border: 1px solid #c8a96a;
-      border-radius: 10px;
-      background: #18191c;
-      color: #f5e1b5;
-      font-size: 15px;
+      padding: 13px 16px;
+      border: 0;
+      border-radius: 9px;
+      background: #0084ff;
+      color: #ffffff;
+      font-size: 14px;
       font-weight: 700;
+      text-decoration: none;
       cursor: pointer;
     }
-    .btn:active { transform: translateY(1px); }
-    .status {
-      margin-top: 14px;
-      font-size: 12.5px;
-      color: #a6adb9;
-      min-height: 20px;
+    .btn-primary:hover { background: #0073e6; }
+    .btn-secondary {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 11px 16px;
+      border: 1px solid #3a3a48;
+      border-radius: 9px;
+      background: #25252e;
+      color: #f4f4f5;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
     }
+    .btn-secondary:hover { background: #2f2f3b; }
+    .steps {
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid #2b2b34;
+      font-size: 12.5px;
+      color: #d4d4d8;
+      line-height: 1.8;
+    }
+    .steps h2 { margin: 0 0 8px; font-size: 13.5px; color: #ffffff; }
+    .steps ol { margin: 0; padding-right: 18px; }
+    .steps li { margin-bottom: 4px; }
     .meta {
-      margin-top: 12px;
+      margin-top: 14px;
       font-size: 11.5px;
       color: #8f96a3;
       direction: ltr;
       font-family: ui-monospace, monospace;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>Lama | Quick Design Studio</h1>
-    <p>اضغطي الزر لحفظ ملف التطبيق مباشرةً داخل جهازك (بدون إنترنت). بعد الحفظ افتحي الملف مباشرةً من <b>تطبيق الملفات ← التنزيلات</b> في الآيباد أو من المجلد الذي اخترتِه.</p>
-    <button id="saveBtn" class="btn">حفظ الملف على جهازي (.html)</button>
-    <a id="directLink" href="/download" download="lama-quick-design-studio.html" style="display:block;margin-top:10px;padding:10px 14px;border-radius:10px;background:#2f323a;color:#e5e7eb;text-decoration:none;font-size:13px;font-weight:600;border:1px solid #444854;">تنزيل مباشر سريع (iPad / Safari)</a>
-    <div id="status" class="status">جاهز للتنزيل — اضغطي أي زر بالأعلى للحفظ الفوري.</div>
-    <div class="meta">lama-quick-design-studio.html (${sizeKb} KB)</div>
+    <p class="sub">نسخة مستقلة بالكامل في ملف <b>index.html</b> واحد خالٍ من مشاكل الصفحة البيضاء وخطأ 404. جاهز للنشر المباشر على GitHub Pages أو التشغيل على الآيباد بدون إنترنت.</p>
+    <div class="actions">
+      <a href="/download/index.html" download="index.html" class="btn-primary">تحميل ملف index.html لـ GitHub Pages (${sizeKb} KB)</a>
+      <a href="/download/github-pages-site.zip" download="github-pages-site.zip" class="btn-secondary">تحميل حزمة النشر الكاملة ZIP (${zipKb} KB · index.html + 404.html + .nojekyll)</a>
+    </div>
+    <div class="steps">
+      <h2>طريقة النشر في 4 خطوات (مضمونة بدون أخطاء):</h2>
+      <ol>
+        <li>تأكد أن مستودعك في GitHub عام <b>Public</b> (وليس Private).</li>
+        <li>ارفع ملف <b>index.html</b> (أو فك ضغط الـ ZIP وارفع ملفاته) مباشرة على الفرع <b>main</b>.</li>
+        <li>افتح <b>Settings ← Pages</b> واختر <b>Deploy from a branch</b> ثم <b>main</b> ثم <b>/(root)</b> واضغط <b>Save</b>.</li>
+        <li>انتظر 45 ثانية وافتح الرابط الكامل <code>https://username.github.io/repo-name/</code>.</li>
+      </ol>
+    </div>
+    <div class="meta">
+      <span>index.html (${sizeKb} KB)</span>
+      <span>github-pages-site.zip (${zipKb} KB)</span>
+    </div>
   </div>
-  <script>
-    let cachedText = null;
-    const statusEl = document.getElementById('status');
-    async function loadBundle() {
-      if (cachedText) return cachedText;
-      const res = await fetch('/lama-quick-design-studio.html', { cache: 'no-store' });
-      if (!res.ok) throw new Error('تعذر تحميل الملف');
-      cachedText = await res.text();
-      return cachedText;
-    }
-    function forceDownload(text) {
-      const blob = new Blob([text], { type: 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'lama-quick-design-studio.html';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    }
-    async function saveToDevice(usePicker) {
-      try {
-        statusEl.textContent = 'جاري الحفظ على جهازك...';
-        const text = await loadBundle();
-        if (usePicker && typeof window.showSaveFilePicker === 'function') {
-          try {
-            const handle = await window.showSaveFilePicker({
-              suggestedName: 'lama-quick-design-studio.html',
-              types: [{ description: 'HTML File', accept: { 'text/html': ['.html'] } }],
-            });
-            const writable = await handle.createWritable();
-            await writable.write(text);
-            await writable.close();
-            statusEl.textContent = 'تم حفظ الملف في المسار الذي اخترتِه على جهازك بنجاح.';
-            return;
-          } catch (err) {
-            if (err && err.name === 'AbortError') {
-              statusEl.textContent = 'تم إلغاء الاختيار — يمكنك الضغط مجدداً للحفظ.';
-              return;
-            }
-          }
-        }
-        forceDownload(text);
-        statusEl.textContent = 'تم بدء تنزيل الملف على جهازك (تحققي من مجلد التنزيلات / الملفات).';
-      } catch (e) {
-        window.location.href = '/download';
-      }
-    }
-    document.getElementById('saveBtn').addEventListener('click', () => saveToDevice(true));
-  </script>
 </body>
 </html>`;
 
 fs.writeFileSync(path.join(publicDir, 'save-to-device.html'), downloaderHtml, 'utf8');
 fs.writeFileSync(path.join(rootDir, 'dist', 'save-to-device.html'), downloaderHtml, 'utf8');
 
-console.log(`Generated standalone single-file HTML (${sizeKb} KB) + save-to-device.html -> ${outPublic}`);
-
+console.log(
+  `Clean build ready: index.html (${sizeKb} KB), github-pages-site.zip (${zipKb} KB), and /docs/ (index.html + 404.html + .nojekyll)`
+);

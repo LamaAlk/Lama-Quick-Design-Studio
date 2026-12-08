@@ -4,6 +4,7 @@ import {
   BrushSettings,
   CloneStampSettings,
   CropRect,
+  FillMode,
   LibraryImageItem,
   SelectionBooleanMode,
   ToolId,
@@ -18,8 +19,10 @@ import {
   Globe,
   Images,
   Layers,
+  PaintBucket,
   Paintbrush,
   PenTool,
+  Pipette,
   RotateCw,
   Scissors,
   Sparkles,
@@ -33,7 +36,7 @@ import {
   X,
 } from 'lucide-react';
 
-type InspectorTabId = 'brush' | 'library' | 'selection' | 'crop';
+type InspectorTabId = 'brush' | 'fill' | 'library' | 'selection' | 'crop';
 
 interface BottomInspectorBarProps {
   activeTool: ToolId;
@@ -72,6 +75,12 @@ interface BottomInspectorBarProps {
   onUploadToLibrary: (file: File) => void;
   onOpenSplitBrowser: () => void;
   onOpenCalligraphyTab?: () => void;
+  // Fill & Eyedropper Controls
+  activeColorHex?: string;
+  fillMode?: FillMode;
+  onChangeFillMode?: (mode: FillMode) => void;
+  onSelectTool?: (tool: ToolId) => void;
+  onFillSelectionNow?: () => void;
   // User-resizable height
   panelHeight?: number | null;
 }
@@ -120,6 +129,11 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
   onUploadToLibrary,
   onOpenSplitBrowser,
   onOpenCalligraphyTab,
+  activeColorHex = '#1f1f1f',
+  fillMode = 'selection',
+  onChangeFillMode,
+  onSelectTool,
+  onFillSelectionNow,
   panelHeight,
 }) => {
   const [activeTab, setActiveTab] = useState<InspectorTabId>('brush');
@@ -127,7 +141,9 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
 
   // Smart tab switching when user picks a specific tool category
   useEffect(() => {
-    if (
+    if (activeTool === 'fill') {
+      setActiveTab('fill');
+    } else if (
       activeTool === 'brush' ||
       activeTool === 'eraser' ||
       activeTool === 'restore' ||
@@ -171,6 +187,15 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
             label="الفرشاة"
           />
           <TabHeader
+            active={activeTab === 'fill' || activeTool === 'fill'}
+            onClick={() => {
+              setActiveTab('fill');
+              onSelectTool?.('fill');
+            }}
+            icon={<PaintBucket className="w-3 h-3" />}
+            label="تعبئة (G)"
+          />
+          <TabHeader
             active={activeTab === 'library'}
             onClick={() => setActiveTab('library')}
             icon={<Images className="w-3 h-3" />}
@@ -192,8 +217,36 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
           />
         </div>
 
-        {/* Quick Contextual Action Pills visible regardless of active tab */}
+        {/* Quick Always-Accessible Eyedropper + Contextual Actions */}
         <div className="flex items-center gap-1.5 pb-1">
+          {onSelectTool && (
+            <button
+              type="button"
+              onClick={() =>
+                onSelectTool(activeTool === 'eyedropper' ? 'brush' : 'eyedropper')
+              }
+              title="سحب اللون من أي صورة داخل العمل (I)"
+              className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 border transition-colors cursor-pointer whitespace-nowrap ${
+                activeTool === 'eyedropper'
+                  ? 'bg-[#0084ff] border-[#0084ff] text-white'
+                  : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+              }`}
+            >
+              <Pipette className="w-3 h-3" />
+              <span>سحب اللون (I)</span>
+            </button>
+          )}
+          {hasSelection && onFillSelectionNow && (
+            <button
+              type="button"
+              onClick={onFillSelectionNow}
+              title="تعبئة المنطقة المحددة باللون النشط فوراً"
+              className="px-2 py-0.5 rounded bg-[#0084ff] hover:bg-[#0073e6] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <PaintBucket className="w-3 h-3" />
+              <span>تعبئة المحدد</span>
+            </button>
+          )}
           {activeTool === 'crop-rect' && pendingCropRect && (
             <>
               <button
@@ -404,6 +457,90 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
               </span>
             )}
           </>
+        )}
+
+        {activeTab === 'fill' && (
+          <div className="w-full flex flex-wrap items-center gap-2.5 text-[11px]" dir="rtl">
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--studio-panel)] border border-[var(--studio-border)]">
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeFillMode?.('selection');
+                  onSelectTool?.('fill');
+                }}
+                className={`px-2.5 py-1 rounded text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  fillMode === 'selection'
+                    ? 'bg-[#0084ff] text-white'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+                }`}
+              >
+                تعبئة كل المحدد
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onChangeFillMode?.('color');
+                  onSelectTool?.('fill');
+                }}
+                className={`px-2.5 py-1 rounded text-[10.5px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  fillMode === 'color'
+                    ? 'bg-[#0084ff] text-white'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+                }`}
+              >
+                تعبئة حسب اللون
+              </button>
+            </div>
+
+            {onFillSelectionNow && (
+              <button
+                type="button"
+                onClick={onFillSelectionNow}
+                className="px-3 py-1 rounded-md bg-[var(--studio-accent)] hover:bg-[var(--studio-accent-hover)] text-white text-[10.5px] font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <span
+                  className="w-3 h-3 rounded-sm border border-white/60 shrink-0"
+                  style={{ backgroundColor: activeColorHex }}
+                />
+                <span>{hasSelection ? 'عبّئ كل المحدد الآن' : 'عبّئ الطبقة الآن'}</span>
+              </button>
+            )}
+
+            {fillMode === 'color' && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-[var(--studio-text-muted)]">التسامح</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={120}
+                    value={tolerance}
+                    onChange={(e) => onChangeTolerance(Number(e.target.value))}
+                    className="studio-slider w-20"
+                  />
+                  <span className="font-mono text-[10px] tabular-nums w-6">{tolerance}</span>
+                </div>
+                <label className="flex items-center gap-1 text-[10.5px] text-[var(--studio-text-muted)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={wandContiguous}
+                    onChange={onToggleWandContiguous}
+                    className="accent-[#0084ff]"
+                  />
+                  <span>متصل فقط</span>
+                </label>
+                <span className="text-[10px] text-[var(--studio-text-muted)]">
+                  اضغط على أي لون داخل العمل لتعبئته باللون النشط
+                </span>
+              </>
+            )}
+
+            {fillMode === 'selection' && (
+              <span className="text-[10px] text-[var(--studio-text-muted)]">
+                اضغط على الكانفاس أو زر «عبّئ الآن» لتعبئة {hasSelection ? 'كل المساحة المحددة' : 'الطبقة النشطة'}
+              </span>
+            )}
+          </div>
         )}
 
         {activeTab === 'library' && (

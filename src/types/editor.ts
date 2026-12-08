@@ -27,6 +27,8 @@ export interface GradientConfig {
   opacity: number; // 0..100
 }
 
+export type FillMode = 'selection' | 'color';
+
 export type ToolId =
   | 'move'
   | 'magic-wand'
@@ -39,6 +41,8 @@ export type ToolId =
   | 'pen-bezier'
   | 'vector-pen'
   | 'brush'
+  | 'fill'
+  | 'eyedropper'
   | 'gradient'
   | 'eraser'
   | 'restore'
@@ -245,6 +249,15 @@ export interface BrushSettings {
   rotationProfile: number[]; // 16-station twist/rotation offsets (-90..90 deg) along stroke 0..1
 }
 
+export interface ColorReplacePreviewConfig {
+  enabled: boolean;
+  fromColor: string;
+  toColor: string;
+  tolerance: number; // 5 to 120
+  softness: number; // 0 to 100
+  preserveLuminance: boolean;
+}
+
 export interface LayerEffects {
   brightness: number; // 0 to 200 (100 default)
   contrast: number; // 0 to 200 (100 default)
@@ -256,6 +269,23 @@ export interface LayerEffects {
   grayscale: number; // 0 to 100 (0 default)
   tintColor: string;
   tintAmount: number; // 0 to 100
+  // Pro Image Color Editing & Grading
+  exposure?: number; // -100 to 100 (0 default)
+  highlights?: number; // -100 to 100 (0 default)
+  shadows?: number; // -100 to 100 (0 default)
+  temperature?: number; // -100 (cool blue) to 100 (warm amber)
+  tintGM?: number; // -100 (green) to 100 (magenta)
+  vibrance?: number; // -100 to 100 (0 default)
+  redBalance?: number; // -100 to 100 (0 default)
+  greenBalance?: number; // -100 to 100 (0 default)
+  blueBalance?: number; // -100 to 100 (0 default)
+  // Duotone Color Filter
+  duotoneEnabled?: boolean;
+  duotoneDark?: string;
+  duotoneLight?: string;
+  duotoneAmount?: number; // 0 to 100
+  // Live Color Replacement Preview (non-destructive until baked/applied)
+  colorReplace?: ColorReplacePreviewConfig;
 }
 
 export const DEFAULT_EFFECTS: LayerEffects = {
@@ -269,6 +299,20 @@ export const DEFAULT_EFFECTS: LayerEffects = {
   grayscale: 0,
   tintColor: '#1b6d96',
   tintAmount: 0,
+  exposure: 0,
+  highlights: 0,
+  shadows: 0,
+  temperature: 0,
+  tintGM: 0,
+  vibrance: 0,
+  redBalance: 0,
+  greenBalance: 0,
+  blueBalance: 0,
+  duotoneEnabled: false,
+  duotoneDark: '#0b1d45',
+  duotoneLight: '#38bdf8',
+  duotoneAmount: 85,
+  colorReplace: undefined,
 };
 
 export type EffectMaskShape = 'rect' | 'circle' | 'svg' | 'custom-selection';

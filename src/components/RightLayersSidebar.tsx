@@ -20,11 +20,13 @@ import {
   playMechanicalKeyUp,
 } from '../utils/keyboardSound';
 import { Transform3DPanel } from './Transform3DPanel';
+import { ColorEditorSubTab, ImageColorEditorPanel } from './ImageColorEditorPanel';
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  BookOpen,
   Box,
   ChevronDown,
   ChevronUp,
@@ -113,6 +115,30 @@ interface RightLayersSidebarProps {
     multiplier?: number
   ) => void;
   activeTool?: ToolId;
+  activeColorHex?: string;
+  hasSelection?: boolean;
+  colorEditorSubTab?: ColorEditorSubTab;
+  externalPickedSourceColor?: string | null;
+  isPickingReplaceSource?: boolean;
+  onBakeLayerEffects?: (id: string) => void;
+  onReplaceLayerColor?: (
+    id: string,
+    opts: {
+      fromColor: string;
+      toColor: string;
+      tolerance: number;
+      softness: number;
+      preserveLuminance: boolean;
+    }
+  ) => void;
+  onSwapLayerPalette?: (
+    id: string,
+    pairs: { from: string; to: string }[],
+    opts: { tolerance: number; preserveLuminance: boolean }
+  ) => void;
+  onRestoreOriginalLayer?: (id: string) => void;
+  onStartEyedropperForReplace?: () => void;
+  onOpenLeather3D?: () => void;
   initialTab?: 'layers' | 'effects' | '3d' | 'code';
   onChangeDrawerTab?: (tab: 'layers' | 'effects' | '3d' | 'code') => void;
   zoom?: number;
@@ -154,6 +180,17 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   onSetDupChordHeld,
   onKeyCommand,
   activeTool,
+  activeColorHex = '#38bdf8',
+  hasSelection = false,
+  colorEditorSubTab = 'filters',
+  externalPickedSourceColor = null,
+  isPickingReplaceSource = false,
+  onBakeLayerEffects,
+  onReplaceLayerColor,
+  onSwapLayerPalette,
+  onRestoreOriginalLayer,
+  onStartEyedropperForReplace,
+  onOpenLeather3D,
   initialTab = 'layers',
   onChangeDrawerTab,
   zoom = 1,
@@ -878,15 +915,34 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
               </div>
             </div>
           ) : drawerTab === '3d' || drawerTab === 'code' ? (
-            <Transform3DPanel
-              mode={drawerTab}
-              activeLayer={activeLayer}
-              onUpdateLayer3D={onUpdateLayer3D}
-              onResetLayer3D={onResetLayer3D}
-              onApply3DToAllCards={onApply3DToAllCards}
-              onApplyCodeStyleSvg={onApplyCodeStyleSvg}
-              onApplyCodeStyleToActiveLayer={onApplyCodeStyleToActiveLayer}
-            />
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {drawerTab === '3d' && onOpenLeather3D && (
+                <div className="p-2 border-b border-white/10 shrink-0" dir="rtl">
+                  <button
+                    type="button"
+                    onClick={onOpenLeather3D}
+                    className="w-full px-3 py-2 rounded-lg bg-gradient-to-l from-[#c8a96a] to-[#a78244] hover:from-[#d7b87a] hover:to-[#b89252] text-[#14110b] font-bold text-[11px] flex items-center justify-between gap-2 shadow-sm transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                      <span>خامات 3D · جلد الحيوانات للكتب</span>
+                    </span>
+                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-black/15">
+                      لون + قمة/قاع + شعر
+                    </span>
+                  </button>
+                </div>
+              )}
+              <Transform3DPanel
+                mode={drawerTab}
+                activeLayer={activeLayer}
+                onUpdateLayer3D={onUpdateLayer3D}
+                onResetLayer3D={onResetLayer3D}
+                onApply3DToAllCards={onApply3DToAllCards}
+                onApplyCodeStyleSvg={onApplyCodeStyleSvg}
+                onApplyCodeStyleToActiveLayer={onApplyCodeStyleToActiveLayer}
+              />
+            </div>
           ) : (
             <div className="flex-1 overflow-y-auto studio-scrollbar p-2.5 flex flex-col gap-3">
               {!activeLayer ? (
@@ -1098,118 +1154,23 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                     </div>
                   )}
 
-                  <div className="flex flex-col gap-2">
-                    <EffectSlider
-                      label="Brightness"
-                      value={activeLayer.effects.brightness}
-                      min={20}
-                      max={200}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { brightness: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Contrast"
-                      value={activeLayer.effects.contrast}
-                      min={20}
-                      max={200}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { contrast: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Saturation"
-                      value={activeLayer.effects.saturate}
-                      min={0}
-                      max={200}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { saturate: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Hue Shift"
-                      value={activeLayer.effects.hueRotate}
-                      min={-180}
-                      max={180}
-                      unit="°"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { hueRotate: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Gaussian Blur"
-                      value={activeLayer.effects.blur}
-                      min={0}
-                      max={36}
-                      unit="px"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { blur: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Invert"
-                      value={activeLayer.effects.invert}
-                      min={0}
-                      max={100}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { invert: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Sepia"
-                      value={activeLayer.effects.sepia}
-                      min={0}
-                      max={100}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { sepia: v })
-                      }
-                    />
-                    <EffectSlider
-                      label="Grayscale"
-                      value={activeLayer.effects.grayscale}
-                      min={0}
-                      max={100}
-                      unit="%"
-                      onChange={(v) =>
-                        onUpdateLayerEffects(activeLayer.id, { grayscale: v })
-                      }
-                    />
-                    <div className="flex items-center justify-between text-[11px] pt-1">
-                      <span className="text-[var(--studio-text-muted)]">Color Tint</span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="color"
-                          value={activeLayer.effects.tintColor}
-                          onChange={(e) =>
-                            onUpdateLayerEffects(activeLayer.id, {
-                              tintColor: e.target.value,
-                            })
-                          }
-                          className="w-5 h-5 rounded border border-[var(--studio-border)] bg-transparent cursor-pointer"
-                        />
-                        <span className="font-mono text-[10px] tabular-nums w-8 text-right">
-                          {activeLayer.effects.tintAmount}%
-                        </span>
-                      </div>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={activeLayer.effects.tintAmount}
-                      onChange={(e) =>
-                        onUpdateLayerEffects(activeLayer.id, {
-                          tintAmount: Number(e.target.value),
-                        })
-                      }
-                      className="studio-slider"
-                    />
-                  </div>
+                  <ImageColorEditorPanel
+                    activeLayer={activeLayer}
+                    revision={revision}
+                    activeColorHex={activeColorHex}
+                    hasSelection={hasSelection}
+                    initialSubTab={colorEditorSubTab}
+                    externalPickedSourceColor={externalPickedSourceColor}
+                    isPickingReplaceSource={isPickingReplaceSource}
+                    onUpdateLayerEffects={onUpdateLayerEffects}
+                    onBakeLayerEffects={(id) => onBakeLayerEffects?.(id)}
+                    onReplaceLayerColor={(id, opts) => onReplaceLayerColor?.(id, opts)}
+                    onSwapLayerPalette={(id, pairs, opts) =>
+                      onSwapLayerPalette?.(id, pairs, opts)
+                    }
+                    onRestoreOriginalLayer={(id) => onRestoreOriginalLayer?.(id)}
+                    onStartEyedropperForReplace={() => onStartEyedropperForReplace?.()}
+                  />
                 </>
               )}
             </div>
@@ -1466,30 +1427,3 @@ const LayerCard: React.FC<LayerCardProps> = ({
     </div>
   );
 };
-
-const EffectSlider: React.FC<{
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  unit: string;
-  onChange: (val: number) => void;
-}> = ({ label, value, min, max, unit, onChange }) => (
-  <div className="flex flex-col gap-0.5">
-    <div className="flex items-center justify-between text-[11px]">
-      <span className="text-[var(--studio-text-muted)]">{label}</span>
-      <span className="font-mono text-[10px] text-[var(--studio-text)] tabular-nums">
-        {value}
-        {unit}
-      </span>
-    </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-      className="studio-slider w-full"
-    />
-  </div>
-);

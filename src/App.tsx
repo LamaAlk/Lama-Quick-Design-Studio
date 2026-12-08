@@ -7,12 +7,14 @@ import {
   CodeStylePreset,
   ColorHSL,
   CropRect,
+  DEFAULT_EFFECTS,
   DEFAULT_TRANSFORM_3D,
   EditorLayer,
   EditorPage,
   EffectLayer,
   EffectMaskShape,
   ExtractedSwatch,
+  FillMode,
   GradientConfig,
   LayerEffects,
   LibraryImageItem,
@@ -30,6 +32,7 @@ import {
 import {
   applyGradientToCanvas,
   applySelectionErase,
+  buildFilterString,
   cloneCanvas,
   combineSelectionMasks,
   createBackgroundSelectionMask,
@@ -38,6 +41,8 @@ import {
   createFullSelectionMask,
   createPolygonSelectionMask,
   cropCanvasToRect,
+  fillSelectionOnCanvas,
+  floodFillByColorOnCanvas,
   getContentBounds,
   hasActive3DTransform,
   invertMaskCanvas,
@@ -48,6 +53,13 @@ import {
   sliceCanvasByLine,
   sliceCanvasByPolygon,
 } from './utils/canvasOps';
+import {
+  applyAdvancedColorGradingToCanvas,
+  hasAdvancedPixelEffects,
+  replaceColorOnCanvas,
+  swapPaletteColorsOnCanvas,
+} from './utils/colorFilters';
+import { ColorEditorSubTab } from './components/ImageColorEditorPanel';
 import {
   applyCodeStyleToRasterLayer,
   buildLayersFromCodeStyleSvg,
@@ -61,7 +73,7 @@ import {
   renderCalligraphyStrokeOnCanvas,
   resampleAndSmoothPath,
 } from './utils/calligraphyVector';
-import { extractPaletteFromCanvas, hslToHex } from './utils/color';
+import { extractPaletteFromCanvas, hexToHsl, hslToHex } from './utils/color';
 import {
   cloneLayer,
   clonePage,
@@ -82,6 +94,7 @@ import { MobilePicsArtDock } from './components/MobilePicsArtDock';
 import { RadialPieMenus } from './components/RadialPieMenus';
 import { SplitWebBrowserPane } from './components/SplitWebBrowserPane';
 import { MaterialForgePanel } from './components/MaterialForgePanel';
+import { Leather3DStudioPanel } from './components/Leather3DStudioPanel';
 import { GuideModalTab, StudioGuideModal } from './components/StudioGuideModal';
 import { CalligraphyStudioControls } from './components/CalligraphyStudioControls';
 import { VectorShapesPanel } from './components/VectorShapesPanel';
@@ -89,6 +102,7 @@ import {
   ReadyHtmlExportModal,
   ReadyHtmlSourceItem,
 } from './components/ReadyHtmlExportModal';
+import { GitHubPublishModal } from './components/GitHubPublishModal';
 import {
   DEFAULT_PROCEDURAL_TEXTURE_CONFIG,
   ProceduralVectorTextureConfig,
@@ -100,7 +114,11 @@ import {
   renderVectorPenToCanvas,
 } from './utils/vectorPenMath';
 import { VectorizeResult } from './utils/imageToVector';
-import { buildShapeSvgMarkup, VectorShapeItem } from './utils/vectorShapesLibrary';
+import {
+  buildShapeSvgMarkup,
+  resolveShapePaths,
+  VectorShapeItem,
+} from './utils/vectorShapesLibrary';
 import { playMechanicalKeyDown, playMechanicalKeyUp } from './utils/keyboardSound';
 import {
   AlignCenterHorizontal,
@@ -137,11 +155,13 @@ export default function App() {
   const [splitBrowserWidth, setSplitBrowserWidth] = useState<number>(430);
   const [isMaterialForgeOpen, setIsMaterialForgeOpen] = useState<boolean>(false);
   const [materialForgeWidth, setMaterialForgeWidth] = useState<number>(700);
+  const [isLeather3DOpen, setIsLeather3DOpen] = useState<boolean>(false);
+  const [leather3DWidth, setLeather3DWidth] = useState<number>(740);
   const [activeResizer, setActiveResizer] = useState<
-    'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge' | null
+    'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge' | 'leather-3d' | null
   >(null);
   const resizeDragRef = useRef<{
-    edge: 'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge';
+    edge: 'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge' | 'leather-3d';
     startX: number;
     startY: number;
     startSize: number;
@@ -209,7 +229,7 @@ export default function App() {
 
   const startPanelResize = useCallback(
     (
-      edge: 'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge',
+      edge: 'left' | 'right' | 'bottom' | 'split-browser' | 'material-forge' | 'leather-3d',
       e: React.PointerEvent<HTMLDivElement>
     ) => {
       e.preventDefault();
@@ -224,7 +244,9 @@ export default function App() {
               ? splitBrowserWidth
               : edge === 'material-forge'
                 ? materialForgeWidth
-                : bottomPanelHeight ?? 88;
+                : edge === 'leather-3d'
+                  ? leather3DWidth
+                  : bottomPanelHeight ?? 88;
       resizeDragRef.current = {
         edge,
         startX: e.clientX,
@@ -233,7 +255,14 @@ export default function App() {
       };
       setActiveResizer(edge);
     },
-    [leftPanelWidth, rightPanelWidth, splitBrowserWidth, materialForgeWidth, bottomPanelHeight]
+    [
+      leftPanelWidth,
+      rightPanelWidth,
+      splitBrowserWidth,
+      materialForgeWidth,
+      leather3DWidth,
+      bottomPanelHeight,
+    ]
   );
 
   const movePanelResize = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -262,6 +291,12 @@ export default function App() {
         Math.max(360, Math.min(maxForge, drag.startSize - (e.clientX - drag.startX)))
       );
       setMaterialForgeWidth(next);
+    } else if (drag.edge === 'leather-3d') {
+      const maxLeather = Math.max(540, Math.round(window.innerWidth * 0.88));
+      const next = Math.round(
+        Math.max(380, Math.min(maxLeather, drag.startSize - (e.clientX - drag.startX)))
+      );
+      setLeather3DWidth(next);
     } else if (drag.edge === 'bottom') {
       const next = Math.round(
         Math.max(74, Math.min(240, drag.startSize - (e.clientY - drag.startY)))
@@ -369,19 +404,23 @@ export default function App() {
     }
   }, [isFullscreen]);
 
-  // Multi-page document state (Page 1: Arabic 3D Glass Cards, Page 2: 5-Layer Neon Card, Page 3: Smoked Glass Folder, Page 4: Blurred Backdrop + Glass Blur Windows)
+  // Multi-page document state (Page 1: Arabic 3D Glass Cards, Page 2: 5-Layer Neon Card, Page 3: Smoked Glass Folder, Page 4: Blurred Backdrop + Glass Blur Windows, Page 5: Holographic 3D Glass Cards + Arrows)
   const [pages, setPages] = useState<EditorPage[]>(() => createStarterPages(960, 620));
-  const [pageIndex, setPageIndex] = useState<number>(3);
+  const [pageIndex, setPageIndex] = useState<number>(4);
   const [revision, setRevision] = useState<number>(1);
   const [rightDrawerTab, setRightDrawerTab] = useState<'layers' | 'effects' | '3d' | 'code'>('layers');
+  const [colorEditorSubTab, setColorEditorSubTab] = useState<ColorEditorSubTab>('filters');
+  const [isPickingReplaceSource, setIsPickingReplaceSource] = useState<boolean>(false);
+  const [pickedReplaceSourceColor, setPickedReplaceSourceColor] = useState<string | null>(null);
 
   // Undo / Redo history snapshots
   const historyRef = useRef<{ pages: EditorPage[]; pageIndex: number }[]>([]);
   const redoRef = useRef<{ pages: EditorPage[]; pageIndex: number }[]>([]);
   const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
 
-  // Active tool, color, 6-mode gradient & brush parameters
+  // Active tool, color, 6-mode gradient, fill mode & brush parameters
   const [activeTool, setActiveTool] = useState<ToolId>('move');
+  const [fillMode, setFillMode] = useState<FillMode>('selection');
   const [color, setColor] = useState<ColorHSL>({ h: 167, s: 30, l: 17, a: 100 });
   const [gradient, setGradient] = useState<GradientConfig>({
     mode: 'linear',
@@ -485,6 +524,8 @@ export default function App() {
     'Lama | Quick Design Studio · التحكم بالزوايا 3D + الأنماط الكودية للـ SVG + الدوائر العائمة'
   );
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [showGitHubPublishModal, setShowGitHubPublishModal] = useState<boolean>(false);
+  const [exportResolution, setExportResolution] = useState<number>(0); // 0 = original, 1024 = 1K, 2048 = 2K, 3072 = 3K, 4096 = 4K
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [guideInitialTab, setGuideInitialTab] = useState<GuideModalTab>('tools');
   const [lang, setLang] = useState<'en' | 'ar'>('en');
@@ -1058,6 +1099,216 @@ export default function App() {
     }
   }, [clipboard, currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]);
 
+  // Insert an image pasted directly from Google / Web URL or data URL onto a centered new layer
+  const handleInsertPastedImageFromUrl = useCallback(
+    (rawUrl: string, label = 'صورة ملصوقة من الإنترنت') => {
+      const cleaned = rawUrl.trim();
+      if (!cleaned) return;
+      const isStaticHost =
+        window.location.protocol === 'file:' ||
+        window.location.hostname.endsWith('.github.io') ||
+        Boolean((window as unknown as { __LAMA_STANDALONE__?: boolean }).__LAMA_STANDALONE__);
+
+      const loadAndInsert = (srcUrl: string, fallbackUrl?: string) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const canvas = createCanvas(currentPage.width, currentPage.height);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            const scale = Math.min(
+              (currentPage.width * 0.84) / Math.max(1, img.width),
+              (currentPage.height * 0.84) / Math.max(1, img.height),
+              1
+            );
+            const dw = Math.max(16, Math.round(img.width * scale));
+            const dh = Math.max(16, Math.round(img.height * scale));
+            ctx.drawImage(
+              img,
+              Math.round((currentPage.width - dw) / 2),
+              Math.round((currentPage.height - dh) / 2),
+              dw,
+              dh
+            );
+          }
+          pushHistory('Paste Image from Clipboard');
+          const layer = createBlankRasterLayer(currentPage.width, currentPage.height, label);
+          layer.canvas = canvas;
+          layer.originalCanvas = cloneCanvas(canvas);
+          mutateCurrentPage((p) => ({
+            ...p,
+            layers: [layer, ...p.layers],
+            activeLayerId: layer.id,
+          }));
+          setActiveTool('move');
+          setToast('تم لصق الصورة من الحافظة مباشرة في طبقة جديدة ✓');
+        };
+        img.onerror = () => {
+          if (fallbackUrl && fallbackUrl !== srcUrl) {
+            loadAndInsert(fallbackUrl);
+          } else {
+            setToast('تعذر لصق رابط الصورة — جرّب «نسخ الصورة» (Copy Image) من قوقل ثم Ctrl+V');
+          }
+        };
+        img.src = srcUrl;
+      };
+
+      if (cleaned.startsWith('data:image/')) {
+        loadAndInsert(cleaned);
+      } else if (!isStaticHost && /^https?:\/\//i.test(cleaned)) {
+        loadAndInsert(`/api/web-images/proxy?url=${encodeURIComponent(cleaned)}`, cleaned);
+      } else {
+        loadAndInsert(cleaned);
+      }
+    },
+    [currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]
+  );
+
+  // Eyedropper: Pick any color from any visible image/layer in the workspace
+  const handlePickEyedropperColor = useCallback(
+    (hex: string) => {
+      if (isPickingReplaceSource) {
+        setPickedReplaceSourceColor(hex);
+        setIsPickingReplaceSource(false);
+        setRightDrawerTab('effects');
+        setColorEditorSubTab('replace');
+        setActiveTool('move');
+        setToast(`تم سحب اللون ${hex} لاستبداله من الصورة ✓`);
+        return;
+      }
+      const hsl = hexToHsl(hex, 100);
+      if (!hsl) return;
+      setColor(hsl);
+      setToast(`تم سحب اللون ${hex} من العمل ✓`);
+    },
+    [isPickingReplaceSource]
+  );
+
+  // Fill Entire Active Selection (or full active layer if no selection)
+  const handleFillSelection = useCallback(() => {
+    const targetIsEditableRaster =
+      activeLayer && activeLayer.type === 'raster' && !activeLayer.locked;
+
+    if (targetIsEditableRaster) {
+      pushHistory(selectionMask ? 'Fill Selection' : 'Fill Layer');
+      fillSelectionOnCanvas(
+        activeLayer.canvas,
+        activeColorHex,
+        brush.opacity,
+        selectionMask,
+        activeLayer.x,
+        activeLayer.y,
+        activeLayer.scaleX,
+        activeLayer.scaleY
+      );
+      setRevision((r) => r + 1);
+      setToast(
+        selectionMask
+          ? `تمت تعبئة كل المحدد باللون ${activeColorHex} ✓`
+          : `تمت تعبئة الطبقة باللون ${activeColorHex} ✓`
+      );
+      return;
+    }
+
+    // If active layer is locked or an EffectLayer, create a fresh RasterLayer for the fill!
+    pushHistory(selectionMask ? 'Fill Selection on New Layer' : 'Fill New Layer');
+    const nl = createBlankRasterLayer(
+      currentPage.width,
+      currentPage.height,
+      selectionMask ? `تعبئة المحدد (${activeColorHex})` : `تعبئة لون (${activeColorHex})`
+    );
+    fillSelectionOnCanvas(nl.canvas, activeColorHex, brush.opacity, selectionMask, 0, 0, 1, 1);
+    nl.originalCanvas = cloneCanvas(nl.canvas);
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: [nl, ...p.layers],
+      activeLayerId: nl.id,
+    }));
+    setToast(`تمت تعبئة اللون ${activeColorHex} في طبقة جديدة ✓`);
+  }, [
+    activeLayer,
+    activeColorHex,
+    brush.opacity,
+    selectionMask,
+    currentPage.width,
+    currentPage.height,
+    pushHistory,
+    mutateCurrentPage,
+  ]);
+
+  // Flood-Fill by Clicked Color (Contiguous or Global Color Match, respecting Selection Mask)
+  const handleFloodFillAtPoint = useCallback(
+    (pageX: number, pageY: number, sampleSource: HTMLCanvasElement) => {
+      const targetIsEditableRaster =
+        activeLayer && activeLayer.type === 'raster' && !activeLayer.locked;
+
+      if (targetIsEditableRaster) {
+        pushHistory('Flood Fill by Color');
+        floodFillByColorOnCanvas(
+          activeLayer.canvas,
+          sampleSource,
+          pageX,
+          pageY,
+          activeColorHex,
+          tolerance,
+          wandContiguous,
+          brush.opacity,
+          selectionMask,
+          activeLayer.x,
+          activeLayer.y,
+          activeLayer.scaleX,
+          activeLayer.scaleY
+        );
+        setRevision((r) => r + 1);
+        setToast(
+          `تمت التعبئة حسب اللون (${wandContiguous ? 'متصل' : 'كل الألوان المشابهة'} · تسامح ${tolerance}) ✓`
+        );
+        return;
+      }
+
+      pushHistory('Flood Fill by Color on New Layer');
+      const nl = createBlankRasterLayer(
+        currentPage.width,
+        currentPage.height,
+        `تعبئة حسب اللون (${activeColorHex})`
+      );
+      floodFillByColorOnCanvas(
+        nl.canvas,
+        sampleSource,
+        pageX,
+        pageY,
+        activeColorHex,
+        tolerance,
+        wandContiguous,
+        brush.opacity,
+        selectionMask,
+        0,
+        0,
+        1,
+        1
+      );
+      nl.originalCanvas = cloneCanvas(nl.canvas);
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: [nl, ...p.layers],
+        activeLayerId: nl.id,
+      }));
+      setToast(`تمت التعبئة حسب اللون ${activeColorHex} في طبقة جديدة ✓`);
+    },
+    [
+      activeLayer,
+      activeColorHex,
+      tolerance,
+      wandContiguous,
+      brush.opacity,
+      selectionMask,
+      currentPage.width,
+      currentPage.height,
+      pushHistory,
+      mutateCurrentPage,
+    ]
+  );
+
   // Multi-Page Navigation (Ctrl + ArrowLeft / ArrowRight)
   const handleNavigatePage = useCallback(
     (dir: 'left' | 'right') => {
@@ -1346,6 +1597,61 @@ export default function App() {
     setToast(`Cropped canvas to ${pendingCropRect.width} × ${pendingCropRect.height}px`);
   }, [pendingCropRect, pushHistory, mutateCurrentPage]);
 
+  // Direct Page Width & Height Editing from Top Bar (centers existing artwork & EffectLayers cleanly!)
+  const handleResizePage = useCallback(
+    (nextWidth: number, nextHeight: number) => {
+      const w = Math.max(64, Math.min(4096, Math.round(nextWidth)));
+      const h = Math.max(64, Math.min(4096, Math.round(nextHeight)));
+      if (w === currentPage.width && h === currentPage.height) return;
+
+      pushHistory('Resize Page');
+      mutateCurrentPage((p) => {
+        const dx = Math.round((w - p.width) / 2);
+        const dy = Math.round((h - p.height) / 2);
+        return {
+          ...p,
+          width: w,
+          height: h,
+          layers: p.layers.map((l) => {
+            if (l.type === 'raster') {
+              const resized = createCanvas(w, h);
+              const rCtx = resized.getContext('2d');
+              if (rCtx) {
+                rCtx.drawImage(l.canvas, dx, dy);
+              }
+              let resizedMask: HTMLCanvasElement | null = null;
+              if (l.maskCanvas) {
+                resizedMask = createCanvas(w, h);
+                const mCtx = resizedMask.getContext('2d');
+                if (mCtx) {
+                  mCtx.drawImage(l.maskCanvas, dx, dy);
+                }
+              }
+              return {
+                ...l,
+                canvas: resized,
+                originalCanvas: cloneCanvas(resized),
+                maskCanvas: resizedMask,
+              };
+            }
+            return {
+              ...l,
+              mask: {
+                ...l.mask,
+                x: l.mask.x + dx,
+                y: l.mask.y + dy,
+              },
+            };
+          }),
+        };
+      });
+      setSelectionMask(null);
+      setPendingCropRect(null);
+      setToast(`تم تغيير مقاس الصفحة إلى ${w} × ${h} بكسل`);
+    },
+    [currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]
+  );
+
   const handleApplyLineSlice = useCallback(
     (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
       if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
@@ -1453,6 +1759,58 @@ export default function App() {
     setToast('Separated polygon cutout into a new movable layer');
   }, [polygonSlicePoints, activeLayer, pushHistory, mutateCurrentPage]);
 
+  // Open (فتح): Opens the image at its exact original full pixel size in a separate new page
+  const handleOpenImageAsNewPage = useCallback(
+    (file: File) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const origW = Math.max(1, Math.round(img.naturalWidth || img.width || 960));
+        const origH = Math.max(1, Math.round(img.naturalHeight || img.height || 620));
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'صورة مفتوحة';
+
+        pushHistory('Open Image as New Page');
+
+        const newPage = createBlankPage(baseName, origW, origH);
+        const imgLayer = createBlankRasterLayer(origW, origH, baseName);
+        const ctx = imgLayer.canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, origW, origH);
+        }
+        imgLayer.originalCanvas = cloneCanvas(imgLayer.canvas);
+        newPage.layers = [imgLayer];
+        newPage.activeLayerId = imgLayer.id;
+
+        setPages((prev) => {
+          const next = [...prev, newPage];
+          setPageIndex(next.length - 1);
+          return next;
+        });
+        setSelectionMask(null);
+        setExtractedPalette(extractPaletteFromCanvas(imgLayer.canvas, 10));
+
+        // Auto-fit viewport zoom for large original photos while preserving exact pixel size
+        if (origW > 960 || origH > 620) {
+          const fitZoom = Math.min(1, Math.max(0.15, Math.min(860 / origW, 560 / origH)));
+          setCanvasZoom(Number(fitZoom.toFixed(2)));
+        } else {
+          setCanvasZoom(1);
+        }
+
+        setRevision((r) => r + 1);
+        setToast(`تم فتح «${baseName}» بحجمها الأصلي (${origW}×${origH}px) في صفحة جديدة ✓`);
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        setToast('تعذر فتح الصورة — تأكد من أن الملف صورة صالحة');
+      };
+      img.src = url;
+    },
+    [pushHistory]
+  );
+
+  // Import (استيراد): Adds the image as a new layer into the current active page
   const handleUploadImage = useCallback(
     (file: File) => {
       const img = new Image();
@@ -1482,7 +1840,7 @@ export default function App() {
           activeLayerId: nl.id,
         }));
         setExtractedPalette(extractPaletteFromCanvas(nl.canvas, 10));
-        setToast(`Imported "${nl.name}" & extracted its color palette`);
+        setToast(`تمت إضافة «${nl.name}» إلى الصفحة الحالية كطبقة جديدة ✓`);
         URL.revokeObjectURL(url);
       };
       img.src = url;
@@ -1490,11 +1848,36 @@ export default function App() {
     [currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]
   );
 
+  // Virtual Ctrl+V button: try reading system clipboard image first, else fallback to internal layer paste
+  const handlePasteWithSystemClipboard = useCallback(async () => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => t.startsWith('image/'));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            const ext = imgType.split('/')[1] || 'png';
+            const file = new File([blob], `pasted-image.${ext}`, { type: imgType });
+            handleUploadImage(file);
+            return;
+          }
+        }
+      }
+    } catch {
+      // Clipboard read permission denied or unavailable -> fall back to internal layer paste
+    }
+    handlePaste();
+  }, [handleUploadImage, handlePaste]);
+
   // Split-Screen Web Browser: Instant Ctrl Capture -> Built-in Image Library
   const handleCaptureWebImageToLibrary = useCallback((webImg: WebImageResult) => {
     const itemId = `lib_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-    const isFileProtocol = window.location.protocol === 'file:';
-    const previewSrc = isFileProtocol
+    const isStaticHost =
+      window.location.protocol === 'file:' ||
+      window.location.hostname.endsWith('.github.io') ||
+      Boolean((window as unknown as { __LAMA_STANDALONE__?: boolean }).__LAMA_STANDALONE__);
+    const previewSrc = isStaticHost
       ? webImg.thumbUrl || webImg.url
       : `/api/web-images/proxy?url=${encodeURIComponent(webImg.thumbUrl || webImg.url)}`;
 
@@ -1561,6 +1944,50 @@ export default function App() {
     });
   }, []);
 
+  const handleToggleExpandLeather3D = useCallback(() => {
+    setLeather3DWidth((prev) => {
+      const expandedWidth = Math.max(840, Math.round(window.innerWidth * 0.84));
+      return prev >= 820 ? Math.min(740, Math.round(window.innerWidth * 0.56)) : expandedWidth;
+    });
+  }, []);
+
+  const handleInsertImageDataUrlToCanvas = useCallback(
+    (dataUrl: string, label: string) => {
+      const img = new Image();
+      img.onload = () => {
+        pushHistory(`إدراج خامة 3D (${label})`);
+        const nl = createBlankRasterLayer(
+          currentPage.width,
+          currentPage.height,
+          label.slice(0, 30) || 'خامة جلد 3D'
+        );
+        const scale = Math.min(
+          (currentPage.width * 0.88) / Math.max(1, img.width),
+          (currentPage.height * 0.88) / Math.max(1, img.height),
+          1
+        );
+        const dw = Math.max(24, Math.round(img.width * scale));
+        const dh = Math.max(24, Math.round(img.height * scale));
+        const dx = Math.round((currentPage.width - dw) / 2);
+        const dy = Math.round((currentPage.height - dh) / 2);
+        const ctx = nl.canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, dx, dy, dw, dh);
+        }
+        nl.originalCanvas = cloneCanvas(nl.canvas);
+        mutateCurrentPage((p) => ({
+          ...p,
+          layers: [nl, ...p.layers],
+          activeLayerId: nl.id,
+        }));
+        setActiveTool('move');
+        setToast(`تم إرسال "${label}" إلى لوحة العمل ✓`);
+      };
+      img.src = dataUrl;
+    },
+    [currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]
+  );
+
   const handleDeleteLibraryImage = useCallback((id: string) => {
     setImageLibrary((prev) => prev.filter((item) => item.id !== id));
   }, []);
@@ -1609,9 +2036,13 @@ export default function App() {
         img.src = srcUrl;
       };
 
+      const isStaticHost =
+        window.location.protocol === 'file:' ||
+        window.location.hostname.endsWith('.github.io') ||
+        Boolean((window as unknown as { __LAMA_STANDALONE__?: boolean }).__LAMA_STANDALONE__);
       if (item.src.startsWith('data:image/')) {
         loadAndInsert(item.src);
-      } else if (window.location.protocol !== 'file:' && item.originalUrl) {
+      } else if (!isStaticHost && item.originalUrl) {
         loadAndInsert(
           `/api/web-images/proxy?url=${encodeURIComponent(item.originalUrl)}`,
           item.src
@@ -1801,356 +2232,6 @@ export default function App() {
     [activeTool]
   );
 
-  // Global Physical Keyboard Shortcut Engine (Works in Arabic & English layouts via e.code + live mechanical feedback!)
-  useEffect(() => {
-    const isTextEntryElement = (el: HTMLElement | null): boolean => {
-      if (!el) return false;
-      if (el.isContentEditable) return true;
-      const tag = el.tagName;
-      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-      if (tag === 'INPUT') {
-        const inputType = ((el as HTMLInputElement).type || 'text').toLowerCase();
-        // Allow physical keyboard shortcuts when a slider, checkbox, radio, color picker, or button has focus!
-        if (
-          inputType === 'range' ||
-          inputType === 'checkbox' ||
-          inputType === 'radio' ||
-          inputType === 'color' ||
-          inputType === 'button' ||
-          inputType === 'submit'
-        ) {
-          return false;
-        }
-        return true;
-      }
-      return false;
-    };
-
-    const normalizePhysicalKey = (e: KeyboardEvent): string => {
-      switch (e.code) {
-        case 'KeyA':
-          return 'a';
-        case 'KeyC':
-          return 'c';
-        case 'KeyD':
-          return 'd';
-        case 'KeyI':
-          return 'i';
-        case 'KeyV':
-          return 'v';
-        case 'KeyY':
-          return 'y';
-        case 'KeyZ':
-          return 'z';
-        case 'ControlLeft':
-        case 'ControlRight':
-        case 'MetaLeft':
-        case 'MetaRight':
-          return 'control';
-        case 'ShiftLeft':
-        case 'ShiftRight':
-          return 'shift';
-        case 'ArrowUp':
-          return 'arrowup';
-        case 'ArrowDown':
-          return 'arrowdown';
-        case 'ArrowLeft':
-          return 'arrowleft';
-        case 'ArrowRight':
-          return 'arrowright';
-        case 'Escape':
-          return 'escape';
-        case 'Delete':
-        case 'Backspace':
-          return 'delete';
-        default:
-          return e.key.toLowerCase();
-      }
-    };
-
-    const getSoundVariant = (normKey: string): 'standard' | 'modifier' | 'arrow' => {
-      if (normKey === 'control' || normKey === 'shift' || normKey === 'escape' || normKey === 'delete') {
-        return 'modifier';
-      }
-      if (normKey.startsWith('arrow')) return 'arrow';
-      return 'standard';
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (isTextEntryElement(target)) {
-        return;
-      }
-
-      const key = normalizePhysicalKey(e);
-      if ((key === 'control' || e.key === 'Control' || e.key === 'Meta') && !e.repeat) {
-        setCtrlPressPulse((p) => p + 1);
-      }
-
-      if (!e.repeat) {
-        playMechanicalKeyDown(getSoundVariant(key), 0.72);
-      }
-
-      setPressedKeys((prev) => {
-        const next = new Set(prev);
-        next.add(key);
-        if (e.key) next.add(e.key.toLowerCase());
-        return next;
-      });
-
-      const ctrl = e.ctrlKey || e.metaKey || virtualCtrl;
-      const shift = e.shiftKey || virtualShift;
-
-      if (e.key === 'Enter' || e.code === 'Enter') {
-        if (activeTool === 'vector-pen' && vectorPenPoints.length >= 2) {
-          e.preventDefault();
-          commitVectorPenRef.current();
-          return;
-        }
-        if (activeTool === 'pen-bezier' && bezierPoints.length >= 2) {
-          e.preventDefault();
-          handleFinalizeBezier();
-          return;
-        }
-        if (activeTool === 'select-polygon' && polygonSelectPoints.length >= 3) {
-          e.preventDefault();
-          handleFinalizePolygonSelect();
-          return;
-        }
-        if (activeTool === 'slice-polygon' && polygonSlicePoints.length >= 3) {
-          e.preventDefault();
-          handleFinalizePolygonSlice();
-          return;
-        }
-        if (activeTool === 'crop-rect' && pendingCropRect) {
-          e.preventDefault();
-          handleApplyRectCrop();
-          return;
-        }
-      }
-
-      if (key === 'escape') {
-        e.preventDefault();
-        exitToArrowRef.current();
-        return;
-      }
-
-      if (key === 'delete') {
-        e.preventDefault();
-        if (activeTool === 'vector-pen' && vectorPenPoints.length > 0) {
-          setVectorPenPoints((prev) => prev.slice(0, -1));
-          return;
-        }
-        deleteActiveRef.current();
-        return;
-      }
-
-      if (ctrl && key === 'z' && !shift) {
-        e.preventDefault();
-        handleUndo();
-        return;
-      }
-      if ((ctrl && key === 'y') || (ctrl && shift && key === 'z')) {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-
-      // Ctrl + Shift: Invert Selection
-      if (
-        (key === 'shift' && (e.ctrlKey || e.metaKey)) ||
-        (key === 'control' && e.shiftKey) ||
-        (ctrl && shift && key === 'i')
-      ) {
-        e.preventDefault();
-        handleInvertSelection();
-        return;
-      }
-
-      if (ctrl && key === 'a') {
-        e.preventDefault();
-        handleSelectAll();
-        return;
-      }
-      if (ctrl && key === 'c') {
-        e.preventDefault();
-        handleCopy();
-        return;
-      }
-      if (ctrl && key === 'v') {
-        e.preventDefault();
-        handlePaste();
-        return;
-      }
-      if (ctrl && key === 'd') {
-        e.preventDefault();
-        if (activeTool === 'vector-pen') {
-          // Hold Ctrl+D during Vector Pen drawing to activate Curve Pull Mode (وضعية الشد لصنع الميلان)
-          dupChordHeldRef.current = true;
-          setDupChordArmed(true);
-          if (!e.repeat) {
-            setToast('وضعية الشد لصنع الميلان مفعّلة (Ctrl+D) — اسحب على الكانفاس لتقويس النقطة');
-          }
-        } else {
-          armDuplicateChord();
-        }
-        return;
-      }
-
-      // Arrow keys:
-      // - With Ctrl+D armed: Smart Duplicate Left/Right
-      // - With Ctrl: ArrowUp=Line Slice, ArrowDown=Polygon Slice, ArrowLeft/Right=Page Navigation
-      // - Plain Arrow keys: Sub-pixel 0.1px (configurable) nudge with progressive acceleration when held!
-      if (
-        key === 'arrowright' ||
-        key === 'arrowleft' ||
-        key === 'arrowup' ||
-        key === 'arrowdown'
-      ) {
-        e.preventDefault();
-
-        if (key === 'arrowright' && (dupChordArmed || (ctrl && pressedKeys.has('d')))) {
-          handleSmartDuplicateDirection('right');
-          return;
-        }
-        if (key === 'arrowleft' && (dupChordArmed || (ctrl && pressedKeys.has('d')))) {
-          handleSmartDuplicateDirection('left');
-          return;
-        }
-
-        if (ctrl) {
-          if (key === 'arrowup') {
-            setActiveTool('slice-line');
-            setToast('Line Slice Mode active (Ctrl + ↑) — drag across shape to split');
-          } else if (key === 'arrowdown') {
-            setActiveTool('slice-polygon');
-            setPolygonSlicePoints([]);
-            setToast('Polygon Slice Mode active (Ctrl + ↓) — click vertices, press Enter');
-          } else if (key === 'arrowright') {
-            handleNavigatePage('right');
-          } else if (key === 'arrowleft') {
-            handleNavigatePage('left');
-          }
-          return;
-        }
-
-        // Plain arrow key: progressive acceleration while held!
-        if (e.repeat && arrowHoldCountRef.current.key === key) {
-          arrowHoldCountRef.current.count += 1;
-        } else {
-          arrowHoldCountRef.current = { key, count: 1 };
-        }
-        const c = arrowHoldCountRef.current.count;
-        const accel =
-          c < 4 ? 1 : c < 9 ? 3 : c < 16 ? 8 : c < 25 ? 18 : 35;
-
-        if (key === 'arrowright') handleNudgeActiveLayer(1, 0, accel);
-        else if (key === 'arrowleft') handleNudgeActiveLayer(-1, 0, accel);
-        else if (key === 'arrowup') handleNudgeActiveLayer(0, -1, accel);
-        else if (key === 'arrowdown') handleNudgeActiveLayer(0, 1, accel);
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      const key = normalizePhysicalKey(e);
-      playMechanicalKeyUp(getSoundVariant(key), 0.55);
-      if (arrowHoldCountRef.current.key === key) {
-        arrowHoldCountRef.current = { key: '', count: 0 };
-      }
-      if (activeTool === 'vector-pen' && (key === 'd' || key === 'control')) {
-        dupChordHeldRef.current = false;
-        setDupChordArmed(false);
-      }
-      setPressedKeys((prev) => {
-        if (!prev.has(key) && !prev.has(e.key.toLowerCase())) return prev;
-        const next = new Set(prev);
-        next.delete(key);
-        next.delete(e.key.toLowerCase());
-        return next;
-      });
-    };
-
-    const onBlur = () => {
-      dupChordHeldRef.current = false;
-      setDupChordArmed(false);
-      setPressedKeys(new Set());
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [
-    activeTool,
-    bezierPoints.length,
-    vectorPenPoints.length,
-    polygonSelectPoints.length,
-    polygonSlicePoints.length,
-    pendingCropRect,
-    virtualCtrl,
-    virtualShift,
-    dupChordArmed,
-    pressedKeys,
-    handleFinalizeBezier,
-    handleFinalizePolygonSelect,
-    handleFinalizePolygonSlice,
-    handleApplyRectCrop,
-    handleUndo,
-    handleRedo,
-    handleInvertSelection,
-    handleSelectAll,
-    handleCopy,
-    handlePaste,
-    armDuplicateChord,
-    handleSmartDuplicateDirection,
-    handleNavigatePage,
-    handleNudgeActiveLayer,
-  ]);
-
-  // Exit ANY active tool/mode/crop/bezier/selection-action and immediately return to Move/Select Arrow
-  const handleExitAllModesToArrow = useCallback(() => {
-    setBezierPoints([]);
-    setVectorPenPoints([]);
-    setPolygonSelectPoints([]);
-    setPolygonSlicePoints([]);
-    setPendingCropRect(null);
-    setDupChordArmed(false);
-    setArmedAction(null);
-    setActiveTool('move');
-    if (activeLayer && activeLayer.type === 'raster' && activeLayer.editMaskMode) {
-      mutateCurrentPage((p) => ({
-        ...p,
-        layers: p.layers.map((l) =>
-          l.id === activeLayer.id && l.type === 'raster'
-            ? { ...l, editMaskMode: false }
-            : l
-        ),
-      }));
-    }
-    setToast('تم الخروج من الوضع والعودة لأداة السهم');
-  }, [activeLayer, mutateCurrentPage]);
-
-  // Delete selected pixels (if a selection exists) OR delete active layer
-  const handleDeleteActiveOrSelection = useCallback(() => {
-    if (selectionMask) {
-      handleEraseWithSelection(false);
-      return;
-    }
-    if (activeLayer) {
-      handleDeleteLayer(activeLayer.id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectionMask, activeLayer]);
-
-  const exitToArrowRef = useRef<() => void>(() => {});
-  exitToArrowRef.current = handleExitAllModesToArrow;
-  const deleteActiveRef = useRef<() => void>(() => {});
-  deleteActiveRef.current = handleDeleteActiveOrSelection;
-
   // Live Brush Updater — automatically activates Brush tool when picking a calligraphy brush and re-renders active Vector layer live!
   const handleChangeBrushLive = useCallback(
     (patch: Partial<BrushSettings>) => {
@@ -2218,6 +2299,517 @@ export default function App() {
     },
     [brush, activeTool, activeLayer, activeColorHex, mutateCurrentPage]
   );
+
+  // Global Physical Keyboard Shortcut Engine (Works in Arabic & English layouts via e.code + live mechanical feedback!)
+  useEffect(() => {
+    const isTextEntryElement = (el: HTMLElement | null): boolean => {
+      if (!el) return false;
+      if (el.isContentEditable) return true;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const inputType = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        // Allow physical keyboard shortcuts when a slider, checkbox, radio, color picker, or button has focus!
+        if (
+          inputType === 'range' ||
+          inputType === 'checkbox' ||
+          inputType === 'radio' ||
+          inputType === 'color' ||
+          inputType === 'button' ||
+          inputType === 'submit'
+        ) {
+          return false;
+        }
+        return true;
+      }
+      return false;
+    };
+
+    const normalizePhysicalKey = (e: KeyboardEvent): string => {
+      switch (e.code) {
+        case 'KeyA':
+          return 'a';
+        case 'KeyB':
+          return 'b';
+        case 'KeyC':
+          return 'c';
+        case 'KeyD':
+          return 'd';
+        case 'KeyE':
+          return 'e';
+        case 'KeyG':
+          return 'g';
+        case 'KeyI':
+          return 'i';
+        case 'KeyL':
+          return 'l';
+        case 'KeyM':
+          return 'm';
+        case 'KeyP':
+          return 'p';
+        case 'KeyV':
+          return 'v';
+        case 'KeyW':
+          return 'w';
+        case 'KeyX':
+          return 'x';
+        case 'KeyY':
+          return 'y';
+        case 'KeyZ':
+          return 'z';
+        case 'BracketLeft':
+          return '[';
+        case 'BracketRight':
+          return ']';
+        case 'ControlLeft':
+        case 'ControlRight':
+        case 'MetaLeft':
+        case 'MetaRight':
+          return 'control';
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          return 'shift';
+        case 'ArrowUp':
+          return 'arrowup';
+        case 'ArrowDown':
+          return 'arrowdown';
+        case 'ArrowLeft':
+          return 'arrowleft';
+        case 'ArrowRight':
+          return 'arrowright';
+        case 'Escape':
+          return 'escape';
+        case 'Delete':
+        case 'Backspace':
+          return 'delete';
+        default:
+          return e.key.toLowerCase();
+      }
+    };
+
+    const getSoundVariant = (normKey: string): 'standard' | 'modifier' | 'arrow' => {
+      if (normKey === 'control' || normKey === 'shift' || normKey === 'escape' || normKey === 'delete') {
+        return 'modifier';
+      }
+      if (normKey.startsWith('arrow')) return 'arrow';
+      return 'standard';
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (isTextEntryElement(target)) {
+        return;
+      }
+
+      const key = normalizePhysicalKey(e);
+      if ((key === 'control' || e.key === 'Control' || e.key === 'Meta') && !e.repeat) {
+        setCtrlPressPulse((p) => p + 1);
+      }
+
+      if (!e.repeat) {
+        playMechanicalKeyDown(getSoundVariant(key), 0.72);
+      }
+
+      setPressedKeys((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        if (e.key) next.add(e.key.toLowerCase());
+        return next;
+      });
+
+      const ctrl = e.ctrlKey || e.metaKey || virtualCtrl;
+      const shift = e.shiftKey || virtualShift;
+      const alt = e.altKey;
+
+      if (e.key === 'Enter' || e.code === 'Enter') {
+        if (activeTool === 'vector-pen' && vectorPenPoints.length >= 2) {
+          e.preventDefault();
+          commitVectorPenRef.current();
+          return;
+        }
+        if (activeTool === 'pen-bezier' && bezierPoints.length >= 2) {
+          e.preventDefault();
+          handleFinalizeBezier();
+          return;
+        }
+        if (activeTool === 'select-polygon' && polygonSelectPoints.length >= 3) {
+          e.preventDefault();
+          handleFinalizePolygonSelect();
+          return;
+        }
+        if (activeTool === 'slice-polygon' && polygonSlicePoints.length >= 3) {
+          e.preventDefault();
+          handleFinalizePolygonSlice();
+          return;
+        }
+        if (activeTool === 'crop-rect' && pendingCropRect) {
+          e.preventDefault();
+          handleApplyRectCrop();
+          return;
+        }
+      }
+
+      if (key === 'escape') {
+        e.preventDefault();
+        exitToArrowRef.current();
+        return;
+      }
+
+      // Alt + Backspace/Delete -> Instant Fill Selection with Active Color (Photoshop standard!)
+      if (alt && key === 'delete') {
+        e.preventDefault();
+        handleFillSelection();
+        return;
+      }
+
+      if (key === 'delete') {
+        e.preventDefault();
+        if (activeTool === 'vector-pen' && vectorPenPoints.length > 0) {
+          setVectorPenPoints((prev) => prev.slice(0, -1));
+          return;
+        }
+        deleteActiveRef.current();
+        return;
+      }
+
+      if (ctrl && key === 'z' && !shift) {
+        e.preventDefault();
+        handleUndo();
+        return;
+      }
+      if ((ctrl && key === 'y') || (ctrl && shift && key === 'z')) {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      // Ctrl + Shift: Invert Selection
+      if (
+        (key === 'shift' && (e.ctrlKey || e.metaKey)) ||
+        (key === 'control' && e.shiftKey) ||
+        (ctrl && shift && key === 'i')
+      ) {
+        e.preventDefault();
+        handleInvertSelection();
+        return;
+      }
+
+      if (ctrl && key === 'a') {
+        e.preventDefault();
+        handleSelectAll();
+        return;
+      }
+      if (ctrl && key === 'c') {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+      if (ctrl && key === 'x') {
+        e.preventDefault();
+        handleCopy();
+        deleteActiveRef.current();
+        setToast('تم القص (Ctrl + X)');
+        return;
+      }
+      // IMPORTANT: For physical laptop Ctrl+V / Cmd+V, do NOT preventDefault so the browser's
+      // native 'paste' event fires — allowing direct paste of images copied from Google Images!
+      if (ctrl && key === 'v') {
+        if (virtualCtrl && !e.ctrlKey && !e.metaKey) {
+          e.preventDefault();
+          void handlePasteWithSystemClipboard();
+        }
+        return;
+      }
+      if (ctrl && key === 'd') {
+        e.preventDefault();
+        if (activeTool === 'vector-pen') {
+          // Hold Ctrl+D during Vector Pen drawing to activate Curve Pull Mode (وضعية الشد لصنع الميلان)
+          dupChordHeldRef.current = true;
+          setDupChordArmed(true);
+          if (!e.repeat) {
+            setToast('وضعية الشد لصنع الميلان مفعّلة (Ctrl+D) — اسحب على الكانفاس لتقويس النقطة');
+          }
+        } else {
+          armDuplicateChord();
+        }
+        return;
+      }
+
+      // Single-key Laptop Tool Shortcuts (works with BOTH Arabic & English keyboard layouts via e.code!)
+      if (!ctrl && !alt) {
+        if (key === 'v') {
+          setActiveTool('move');
+          setToast('أداة التحريك (V)');
+          return;
+        }
+        if (key === 'b') {
+          setActiveTool('brush');
+          setToast('أداة الفرشاة (B)');
+          return;
+        }
+        if (key === 'e') {
+          setActiveTool('eraser');
+          setToast('أداة الممحاة (E)');
+          return;
+        }
+        if (key === 'g') {
+          setActiveTool('fill');
+          setToast('أداة التعبئة (G) — اختر تعبئة كل المحدد أو حسب اللون');
+          return;
+        }
+        if (key === 'i') {
+          setActiveTool('eyedropper');
+          setToast('قطارة سحب اللون (I) — اضغط على أي صورة داخل العمل لسحب لونها');
+          return;
+        }
+        if (key === 'w') {
+          setActiveTool('magic-wand');
+          setToast('تحديد حسب اللون (W)');
+          return;
+        }
+        if (key === 'm') {
+          setActiveTool('select-rect');
+          setToast('تحديد مستطيل / زاوية (M)');
+          return;
+        }
+        if (key === 'l') {
+          setActiveTool('lasso');
+          setToast('تحديد حر (L)');
+          return;
+        }
+        if (key === 'p') {
+          setActiveTool('vector-pen');
+          setToast('قلم الفيكتور (P)');
+          return;
+        }
+        if (key === '[') {
+          e.preventDefault();
+          handleChangeBrushLive({ size: Math.max(1, Number((brush.size - 3).toFixed(1))) });
+          return;
+        }
+        if (key === ']') {
+          e.preventDefault();
+          handleChangeBrushLive({ size: Math.min(120, Number((brush.size + 3).toFixed(1))) });
+          return;
+        }
+      }
+
+      // Arrow keys:
+      // - With Ctrl+D armed: Smart Duplicate Left/Right
+      // - With Ctrl: ArrowUp=Line Slice, ArrowDown=Polygon Slice, ArrowLeft/Right=Page Navigation
+      // - Plain Arrow keys: Sub-pixel nudge with progressive acceleration (Shift = 10x fast nudge!)
+      if (
+        key === 'arrowright' ||
+        key === 'arrowleft' ||
+        key === 'arrowup' ||
+        key === 'arrowdown'
+      ) {
+        e.preventDefault();
+
+        if (key === 'arrowright' && (dupChordArmed || (ctrl && pressedKeys.has('d')))) {
+          handleSmartDuplicateDirection('right');
+          return;
+        }
+        if (key === 'arrowleft' && (dupChordArmed || (ctrl && pressedKeys.has('d')))) {
+          handleSmartDuplicateDirection('left');
+          return;
+        }
+
+        if (ctrl) {
+          if (key === 'arrowup') {
+            setActiveTool('slice-line');
+            setToast('Line Slice Mode active (Ctrl + ↑) — drag across shape to split');
+          } else if (key === 'arrowdown') {
+            setActiveTool('slice-polygon');
+            setPolygonSlicePoints([]);
+            setToast('Polygon Slice Mode active (Ctrl + ↓) — click vertices, press Enter');
+          } else if (key === 'arrowright') {
+            handleNavigatePage('right');
+          } else if (key === 'arrowleft') {
+            handleNavigatePage('left');
+          }
+          return;
+        }
+
+        // Plain arrow key: progressive acceleration while held (Shift boosts 10x!)
+        if (e.repeat && arrowHoldCountRef.current.key === key) {
+          arrowHoldCountRef.current.count += 1;
+        } else {
+          arrowHoldCountRef.current = { key, count: 1 };
+        }
+        const c = arrowHoldCountRef.current.count;
+        const baseAccel =
+          c < 4 ? 1 : c < 9 ? 3 : c < 16 ? 8 : c < 25 ? 18 : 35;
+        const accel = shift ? baseAccel * 10 : baseAccel;
+
+        if (key === 'arrowright') handleNudgeActiveLayer(1, 0, accel);
+        else if (key === 'arrowleft') handleNudgeActiveLayer(-1, 0, accel);
+        else if (key === 'arrowup') handleNudgeActiveLayer(0, -1, accel);
+        else if (key === 'arrowdown') handleNudgeActiveLayer(0, 1, accel);
+      }
+    };
+
+    // Native Laptop Ctrl+V Paste Listener: Paste images copied from Google, screenshots, or internal layers!
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (isTextEntryElement(target)) {
+        return;
+      }
+
+      const items = e.clipboardData?.items;
+      if (items && items.length > 0) {
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          if (item.kind === 'file' && item.type.startsWith('image/')) {
+            const file = item.getAsFile();
+            if (file) {
+              e.preventDefault();
+              handleUploadImage(file);
+              return;
+            }
+          }
+        }
+      }
+
+      // Check for HTML <img src="..."> copied from Google Images or browsers
+      const html = e.clipboardData?.getData('text/html') || '';
+      if (html) {
+        const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+        if (imgMatch && imgMatch[1]) {
+          e.preventDefault();
+          handleInsertPastedImageFromUrl(imgMatch[1].replace(/&amp;/g, '&'), 'صورة من قوقل');
+          return;
+        }
+      }
+
+      // Check for direct image URL or data:image pasted as plain text
+      const text = (e.clipboardData?.getData('text/plain') || '').trim();
+      if (
+        text &&
+        (text.startsWith('data:image/') ||
+          /^https?:\/\/[^\s]+\.(?:png|jpe?g|webp|gif|avif|bmp|svg)(?:\?[^\s]*)?$/i.test(text) ||
+          /^https?:\/\/encrypted-tbn\d*\.gstatic\.com\/images/i.test(text))
+      ) {
+        e.preventDefault();
+        handleInsertPastedImageFromUrl(text, 'صورة من رابط');
+        return;
+      }
+
+      // Otherwise fallback cleanly to internal copied layer/selection paste
+      if (clipboard) {
+        e.preventDefault();
+        handlePaste();
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const key = normalizePhysicalKey(e);
+      playMechanicalKeyUp(getSoundVariant(key), 0.55);
+      if (arrowHoldCountRef.current.key === key) {
+        arrowHoldCountRef.current = { key: '', count: 0 };
+      }
+      if (activeTool === 'vector-pen' && (key === 'd' || key === 'control')) {
+        dupChordHeldRef.current = false;
+        setDupChordArmed(false);
+      }
+      setPressedKeys((prev) => {
+        if (!prev.has(key) && !prev.has(e.key.toLowerCase())) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        next.delete(e.key.toLowerCase());
+        return next;
+      });
+    };
+
+    const onBlur = () => {
+      dupChordHeldRef.current = false;
+      setDupChordArmed(false);
+      setPressedKeys(new Set());
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [
+    activeTool,
+    brush.size,
+    clipboard,
+    bezierPoints.length,
+    vectorPenPoints.length,
+    polygonSelectPoints.length,
+    polygonSlicePoints.length,
+    pendingCropRect,
+    virtualCtrl,
+    virtualShift,
+    dupChordArmed,
+    pressedKeys,
+    handleChangeBrushLive,
+    handleFillSelection,
+    handleFinalizeBezier,
+    handleFinalizePolygonSelect,
+    handleFinalizePolygonSlice,
+    handleApplyRectCrop,
+    handleUndo,
+    handleRedo,
+    handleInvertSelection,
+    handleSelectAll,
+    handleCopy,
+    handlePaste,
+    handlePasteWithSystemClipboard,
+    handleUploadImage,
+    handleInsertPastedImageFromUrl,
+    armDuplicateChord,
+    handleSmartDuplicateDirection,
+    handleNavigatePage,
+    handleNudgeActiveLayer,
+  ]);
+
+  // Exit ANY active tool/mode/crop/bezier/selection-action and immediately return to Move/Select Arrow
+  const handleExitAllModesToArrow = useCallback(() => {
+    setBezierPoints([]);
+    setVectorPenPoints([]);
+    setPolygonSelectPoints([]);
+    setPolygonSlicePoints([]);
+    setPendingCropRect(null);
+    setDupChordArmed(false);
+    setArmedAction(null);
+    setActiveTool('move');
+    if (activeLayer && activeLayer.type === 'raster' && activeLayer.editMaskMode) {
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === activeLayer.id && l.type === 'raster'
+            ? { ...l, editMaskMode: false }
+            : l
+        ),
+      }));
+    }
+    setToast('تم الخروج من الوضع والعودة لأداة السهم');
+  }, [activeLayer, mutateCurrentPage]);
+
+  // Delete selected pixels (if a selection exists) OR delete active layer
+  const handleDeleteActiveOrSelection = useCallback(() => {
+    if (selectionMask) {
+      handleEraseWithSelection(false);
+      return;
+    }
+    if (activeLayer) {
+      handleDeleteLayer(activeLayer.id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionMask, activeLayer]);
+
+  const exitToArrowRef = useRef<() => void>(() => {});
+  exitToArrowRef.current = handleExitAllModesToArrow;
+  const deleteActiveRef = useRef<() => void>(() => {});
+  deleteActiveRef.current = handleDeleteActiveOrSelection;
 
   // Auto-estimate 16-station brush rotation curve from the active vector path or last drawn stroke
   const handleAutoEstimateRotation = useCallback(() => {
@@ -2555,14 +3147,21 @@ export default function App() {
         size: number;
         strokeWidth: number;
         color: string;
+        rotationDeg?: number;
+        cornerRoundness?: number;
       }
     ) => {
+      const rotationDeg = options.rotationDeg ?? 0;
+      const cornerRoundness = options.cornerRoundness ?? 0;
+      const resolvedPaths = resolveShapePaths(item, cornerRoundness);
       const svgMarkup = buildShapeSvgMarkup(
         item,
         options.color,
         options.style,
         options.strokeWidth,
-        options.size
+        options.size,
+        rotationDeg,
+        cornerRoundness
       );
 
       const canvas = createCanvas(currentPage.width, currentPage.height);
@@ -2574,12 +3173,16 @@ export default function App() {
         const s = size / 100;
 
         ctx.save();
-        ctx.translate(ox, oy);
+        ctx.translate(ox + size / 2, oy + size / 2);
+        if (rotationDeg) {
+          ctx.rotate((rotationDeg * Math.PI) / 180);
+        }
         ctx.scale(s, s);
+        ctx.translate(-50, -50);
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
 
-        for (const d of item.paths) {
+        for (const d of resolvedPaths) {
           const p2d = new Path2D(d);
           if (options.style === 'fill' || options.style === 'both') {
             ctx.fillStyle = options.color;
@@ -2613,7 +3216,7 @@ export default function App() {
       layer.vectorStrokeMeta = {
         kind: 'shape',
         points: [],
-        svgPathD: item.paths.join(' '),
+        svgPathD: resolvedPaths.join(' '),
         svgMarkup,
         color: options.color,
         brushSnapshot: { ...brush },
@@ -2723,6 +3326,81 @@ export default function App() {
     [currentPage.width, currentPage.height, activeColorHex, brush, pushHistory, mutateCurrentPage]
   );
 
+  // Insert all 3 extracted SVG material layers separately (1. Polygons, 2. Gradients, 3. Black Outlines)
+  const handleInsertThreeLayersSvgToCanvas = useCallback(
+    (items: { label: string; svgMarkup: string }[]) => {
+      if (!items.length) return;
+      const loadSvgImage = (svgMarkup: string): Promise<HTMLImageElement> =>
+        new Promise((resolve, reject) => {
+          const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error('SVG load error'));
+          };
+          img.src = url;
+        });
+
+      Promise.all(items.map((item) => loadSvgImage(item.svgMarkup)))
+        .then((images) => {
+          const baseImg = images[0];
+          const natW = baseImg?.naturalWidth || 440;
+          const natH = baseImg?.naturalHeight || 440;
+          const maxW = Math.round(currentPage.width * 0.72);
+          const maxH = Math.round(currentPage.height * 0.72);
+          const scale = Math.min(maxW / Math.max(1, natW), maxH / Math.max(1, natH));
+          const drawW = Math.max(48, Math.round(natW * scale));
+          const drawH = Math.max(48, Math.round(natH * scale));
+          const ox = Math.round((currentPage.width - drawW) / 2);
+          const oy = Math.round((currentPage.height - drawH) / 2);
+
+          const createdLayers = items.map((item, idx) => {
+            const canvas = createCanvas(currentPage.width, currentPage.height);
+            const ctx = canvas.getContext('2d');
+            if (ctx && images[idx]) {
+              ctx.drawImage(images[idx], ox, oy, drawW, drawH);
+            }
+            const layer = createBlankRasterLayer(
+              currentPage.width,
+              currentPage.height,
+              item.label
+            );
+            layer.canvas = canvas;
+            layer.originalCanvas = cloneCanvas(canvas);
+            layer.vectorStrokeMeta = {
+              kind: 'shape',
+              points: [],
+              svgPathD: '',
+              svgMarkup: item.svgMarkup,
+              color: activeColorHex,
+              brushSnapshot: { ...brush },
+            };
+            return layer;
+          });
+
+          pushHistory('Insert 3-Layer SVG Material');
+          mutateCurrentPage((p) => ({
+            ...p,
+            layers: [...p.layers, ...createdLayers],
+            activeLayerId: createdLayers[createdLayers.length - 1].id,
+          }));
+          setActiveTool('move');
+          setToast(
+            'تم إدراج الـ 3 طبقات منفصلة (المضلعات + التدرجات + الحدود السوداء) في الكانفاس'
+          );
+        })
+        .catch(() => {
+          setToast('تعذر إدراج طبقات المتيريال SVG في الكانفاس');
+        });
+    },
+    [currentPage.width, currentPage.height, activeColorHex, brush, pushHistory, mutateCurrentPage]
+  );
+
   // Convert active Vector Pen path into a half-profile silhouette for 3D Revolve SVG
   const handleImportVectorPenTo3D = useCallback((): ProfilePoint2D[] | null => {
     if (vectorPenPoints.length < 2) {
@@ -2828,7 +3506,7 @@ export default function App() {
     const isCtrlHeld = virtualCtrlRef.current || virtualCtrl;
     const isDupHeld = dupChordHeldRef.current || dupChordArmed;
     if (cmd === 'copy') handleCopy();
-    else if (cmd === 'paste') handlePaste();
+    else if (cmd === 'paste') void handlePasteWithSystemClipboard();
     else if (cmd === 'select-all') handleSelectAll();
     else if (cmd === 'duplicate-arm') armDuplicateChord();
     else if (cmd === 'escape-to-arrow') handleExitAllModesToArrow();
@@ -2950,6 +3628,125 @@ export default function App() {
         l.id === id ? { ...l, effects: { ...l.effects, ...patch } } : l
       ),
     }));
+  };
+
+  // Bake all active color filters, grading, duotone & tint permanently onto the raster layer
+  const handleBakeLayerEffects = (id: string) => {
+    const target = currentPage.layers.find((l) => l.id === id);
+    if (!target || target.type !== 'raster') return;
+    pushHistory('Bake Color Filters');
+    const out = createCanvas(target.canvas.width, target.canvas.height);
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      const filterStr = buildFilterString(target.effects);
+      ctx.save();
+      if (filterStr !== 'none') ctx.filter = filterStr;
+      ctx.drawImage(target.canvas, 0, 0);
+      ctx.restore();
+
+      if (hasAdvancedPixelEffects(target.effects)) {
+        applyAdvancedColorGradingToCanvas(out, target.effects);
+      }
+      if (target.effects.tintAmount > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.globalAlpha = Math.max(0, Math.min(100, target.effects.tintAmount)) / 100;
+        ctx.fillStyle = target.effects.tintColor;
+        ctx.fillRect(0, 0, out.width, out.height);
+        ctx.restore();
+      }
+    }
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.id === id && l.type === 'raster'
+          ? { ...l, canvas: out, effects: { ...DEFAULT_EFFECTS } }
+          : l
+      ),
+    }));
+    setRevision((r) => r + 1);
+    setToast('تم تثبيت فلاتر وتعديلات الألوان على الطبقة بنجاح ✓');
+  };
+
+  // Smart Color Replacement on active raster layer (selection-aware + undoable)
+  const handleReplaceLayerColor = (
+    id: string,
+    opts: {
+      fromColor: string;
+      toColor: string;
+      tolerance: number;
+      softness: number;
+      preserveLuminance: boolean;
+    }
+  ) => {
+    const target = currentPage.layers.find((l) => l.id === id);
+    if (!target || target.type !== 'raster') return;
+    if (target.locked) {
+      setToast('الطبقة مقفلة — افتح القفل أولاً لتعديل ألوانها');
+      return;
+    }
+    pushHistory('Replace Image Color');
+    const changed = replaceColorOnCanvas(target.canvas, {
+      ...opts,
+      selectionMask,
+      layerX: target.x,
+      layerY: target.y,
+      scaleX: target.scaleX,
+      scaleY: target.scaleY,
+    });
+    if (changed > 0) {
+      setRevision((r) => r + 1);
+      setToast(`تم استبدال اللون ${opts.fromColor} ← ${opts.toColor} بنجاح ✓`);
+    } else {
+      setToast('لم يتم العثور على بكسلات مطابقة — جرّب رفع «التسامح اللوني» أو سحب اللون بالقطارة');
+    }
+  };
+
+  // Multi-Color Palette Swapper
+  const handleSwapLayerPalette = (
+    id: string,
+    pairs: { from: string; to: string }[],
+    opts: { tolerance: number; preserveLuminance: boolean }
+  ) => {
+    const target = currentPage.layers.find((l) => l.id === id);
+    if (!target || target.type !== 'raster') return;
+    if (target.locked) {
+      setToast('الطبقة مقفلة — افتح القفل أولاً لتبديل ألوانها');
+      return;
+    }
+    pushHistory('Swap Image Palette Colors');
+    const changed = swapPaletteColorsOnCanvas(target.canvas, pairs, {
+      ...opts,
+      selectionMask,
+      layerX: target.x,
+      layerY: target.y,
+      scaleX: target.scaleX,
+      scaleY: target.scaleY,
+    });
+    if (changed > 0) {
+      setRevision((r) => r + 1);
+      setToast(`تم تبديل ${pairs.length} ألوان في الصورة دفعة واحدة ✓`);
+    } else {
+      setToast('لم يتم تبديل أي لون — جرّب زيادة التسامح اللوني');
+    }
+  };
+
+  // Restore Original Image pixels & reset color effects
+  const handleRestoreOriginalLayer = (id: string) => {
+    const target = currentPage.layers.find((l) => l.id === id);
+    if (!target || target.type !== 'raster') return;
+    pushHistory('Restore Original Layer Colors');
+    const restored = cloneCanvas(target.originalCanvas);
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: p.layers.map((l) =>
+        l.id === id && l.type === 'raster'
+          ? { ...l, canvas: restored, effects: { ...DEFAULT_EFFECTS } }
+          : l
+      ),
+    }));
+    setRevision((r) => r + 1);
+    setToast('تمت استعادة ألوان الصورة الأصلية بنجاح ✓');
   };
 
   // 3D Angles Manager Mutations
@@ -3148,7 +3945,13 @@ export default function App() {
       case 'select-split-line':
         return 'Split-Line Selection · Drag dividing line across shape to select one side';
       case 'brush':
-        return `Brush (${brush.preset}, ${brush.size.toFixed(1)}px, Taper ${brush.tapering}%)`;
+        return `Brush (${brush.preset}, ${brush.size.toFixed(1)}px, Taper ${brush.tapering}%) · Alt+Click لسحب اللون`;
+      case 'fill':
+        return fillMode === 'selection'
+          ? 'أداة التعبئة (G) · وضع «كل المحدد» — اضغط الكانفاس لتعبئة المساحة المحددة باللون النشط'
+          : `أداة التعبئة (G) · وضع «حسب اللون» (تسامح ${tolerance}) — اضغط على أي لون داخل العمل لتعبئته`;
+      case 'eyedropper':
+        return 'قطارة سحب اللون (I) · حرّك واضغط على أي صورة داخل العمل لسحب لونها فوراً';
       case 'eraser':
         return 'Erase Brush · Erases layer pixels or Layer Mask';
       case 'healing-brush':
@@ -3193,14 +3996,51 @@ export default function App() {
     toast,
   ]);
 
-  const handleDownloadPng = () => {
+  const getExportDimensions = (targetLongEdge: number): { width: number; height: number } => {
+    if (!targetLongEdge || targetLongEdge <= 0) {
+      return { width: currentPage.width, height: currentPage.height };
+    }
+    const maxDim = Math.max(1, currentPage.width, currentPage.height);
+    const scale = targetLongEdge / maxDim;
+    return {
+      width: Math.max(1, Math.round(currentPage.width * scale)),
+      height: Math.max(1, Math.round(currentPage.height * scale)),
+    };
+  };
+
+  const handleDownloadPng = (targetLongEdge = 0) => {
     const comp = createCanvas(currentPage.width, currentPage.height);
     renderComposite(comp, currentPage.layers, currentPage.width, currentPage.height);
+
+    const { width: outW, height: outH } = getExportDimensions(targetLongEdge);
+    let outputCanvas = comp;
+    if (outW !== currentPage.width || outH !== currentPage.height) {
+      outputCanvas = createCanvas(outW, outH);
+      const octx = outputCanvas.getContext('2d');
+      if (octx) {
+        octx.imageSmoothingEnabled = true;
+        octx.imageSmoothingQuality = 'high';
+        octx.drawImage(comp, 0, 0, outW, outH);
+      }
+    }
+
+    const resTag =
+      targetLongEdge >= 4096
+        ? '-4K'
+        : targetLongEdge >= 3072
+          ? '-3K'
+          : targetLongEdge >= 2048
+            ? '-2K'
+            : targetLongEdge >= 1024
+              ? '-1K'
+              : '';
     const a = document.createElement('a');
-    a.href = comp.toDataURL('image/png');
-    a.download = `${currentPage.name.toLowerCase().replace(/\s+/g, '-')}.png`;
+    a.href = outputCanvas.toDataURL('image/png');
+    a.download = `${currentPage.name.toLowerCase().replace(/\s+/g, '-')}${resTag}.png`;
     a.click();
-    setToast('Exported composite PNG');
+    setToast(
+      `تم تصدير PNG بدقة ${outW}×${outH}px${resTag ? ` (${resTag.slice(1)})` : ''}`
+    );
   };
 
   const sharedRightProps = {
@@ -3265,6 +4105,29 @@ export default function App() {
     onSetDupChordHeld: handleSetDupChordHeld,
     onKeyCommand: handleKeycapCommand,
     activeTool,
+    activeColorHex,
+    hasSelection: Boolean(selectionMask),
+    colorEditorSubTab,
+    externalPickedSourceColor: pickedReplaceSourceColor,
+    isPickingReplaceSource,
+    onBakeLayerEffects: handleBakeLayerEffects,
+    onReplaceLayerColor: handleReplaceLayerColor,
+    onSwapLayerPalette: handleSwapLayerPalette,
+    onRestoreOriginalLayer: handleRestoreOriginalLayer,
+    onStartEyedropperForReplace: () => {
+      setIsPickingReplaceSource(true);
+      setActiveTool('eyedropper');
+      setToast('انقر على أي لون داخل الصورة لاختياره كمصدر للاستبدال');
+    },
+    onOpenLeather3D: () => {
+      setIsSplitBrowserOpen(false);
+      setIsMaterialForgeOpen(false);
+      setLeather3DWidth(
+        Math.max(440, Math.min(780, Math.round(window.innerWidth * 0.56)))
+      );
+      setIsLeather3DOpen(true);
+      setToast('تم فتح تبويب خامات 3D للكتب (لون + قمة/قاع + شعر)');
+    },
   };
 
   const sharedColorProps = {
@@ -3277,6 +4140,16 @@ export default function App() {
     onApplyGradient: handleApplyGradient,
     onActivateGradientTool: () => setActiveTool('gradient'),
     isGradientToolActive: activeTool === 'gradient',
+    isEyedropperActive: activeTool === 'eyedropper',
+    onActivateEyedropper: () => {
+      setActiveTool('eyedropper');
+      setToast('قطارة سحب اللون (I) — اضغط على أي صورة داخل العمل لسحب لونها');
+    },
+    isFillToolActive: activeTool === 'fill',
+    onActivateFillTool: () => {
+      setActiveTool('fill');
+      setToast('أداة التعبئة (G) — اختر تعبئة كل المحدد أو حسب اللون');
+    },
     extractedPalette,
     customSwatches,
     onAddCustomSwatch: (hex: string) => {
@@ -3338,6 +4211,7 @@ export default function App() {
             const next = !prev;
             if (next) {
               setIsMaterialForgeOpen(false);
+              setIsLeather3DOpen(false);
               setSplitBrowserWidth((w) =>
                 Math.min(w, Math.max(340, Math.round(window.innerWidth * 0.44)))
               );
@@ -3352,6 +4226,7 @@ export default function App() {
             const next = !prev;
             if (next) {
               setIsSplitBrowserOpen(false);
+              setIsLeather3DOpen(false);
               setMaterialForgeWidth(
                 Math.max(420, Math.min(760, Math.round(window.innerWidth * 0.54)))
               );
@@ -3360,11 +4235,34 @@ export default function App() {
             return next;
           });
         }}
+        isLeather3DOpen={isLeather3DOpen}
+        onToggleLeather3D={() => {
+          setIsLeather3DOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setIsSplitBrowserOpen(false);
+              setIsMaterialForgeOpen(false);
+              setLeather3DWidth(
+                Math.max(440, Math.min(780, Math.round(window.innerWidth * 0.56)))
+              );
+              setToast('تم فتح تبويب خامات 3D · جلد الحيوانات للكتب');
+            }
+            return next;
+          });
+        }}
+        isColorFiltersOpen={rightDrawerTab === 'effects'}
+        onOpenColorFilters={() => {
+          setRightDrawerTab((prev) => (prev === 'effects' ? 'layers' : 'effects'));
+          setColorEditorSubTab('filters');
+          setToast('تم فتح فلاتر وتحرير واستبدال ألوان الصورة ✓');
+        }}
         libraryCount={imageLibrary.length}
         pageWidth={currentPage.width}
         pageHeight={currentPage.height}
+        onResizePage={handleResizePage}
         selectedItemBounds={selectedItemBounds}
         onNewPage={handleAddPage}
+        onOpenImage={handleOpenImageAsNewPage}
         onUploadImage={handleUploadImage}
         onUndo={handleUndo}
         onRedo={handleRedo}
@@ -3372,6 +4270,7 @@ export default function App() {
         canRedo={historyMeta.canRedo}
         onOpenExportModal={() => setShowExportModal(true)}
         onOpenReadyHtmlModal={() => handleOpenReadyHtmlModal()}
+        onOpenGitHubPublish={() => setShowGitHubPublishModal(true)}
         isGuideOpen={showGuideModal}
         onOpenGuide={() => {
           setGuideInitialTab('tools');
@@ -3727,6 +4626,10 @@ export default function App() {
                 zoom={canvasZoom}
                 onChangeZoom={setCanvasZoom}
                 onCompleteBrushStroke={(pts) => setLastBrushStroke(pts)}
+                fillMode={fillMode}
+                onPickEyedropperColor={handlePickEyedropperColor}
+                onFillSelection={handleFillSelection}
+                onFloodFillAtPoint={handleFloodFillAtPoint}
               />
 
               {/* Horizontal Pages Squares Strip at the Bottom (Desktop & Mobile!) */}
@@ -3802,6 +4705,11 @@ export default function App() {
             onUploadToLibrary={handleUploadImageToLibrary}
             onOpenSplitBrowser={() => setIsSplitBrowserOpen(true)}
             onOpenCalligraphyTab={() => setLeftPanelTab('calligraphy')}
+            activeColorHex={activeColorHex}
+            fillMode={fillMode}
+            onChangeFillMode={setFillMode}
+            onSelectTool={handleSelectTool}
+            onFillSelectionNow={handleFillSelection}
             panelHeight={bottomPanelHeight}
           />
         </div>
@@ -3886,9 +4794,37 @@ export default function App() {
               proceduralTexture={proceduralTexture}
               onChangeProceduralTexture={setProceduralTexture}
               onInsertVectorSvgToCanvas={handleInsertSvgMarkupToCanvas}
+              onCaptureActiveLayerCanvas={handleCaptureActiveLayerForVectorize}
+              onInsertThreeLayersIntoCanvas={handleInsertThreeLayersSvgToCanvas}
               onApplyProceduralTo3D={handleApplyProceduralTo3D}
               onExportHtmlCode={(svg, title) => handleOpenReadyHtmlModal(svg, title)}
               onClose={() => setIsMaterialForgeOpen(false)}
+            />
+          </>
+        )}
+
+        {/* Dedicated 3D Animal Leather Bookbinding Studio Tab (خامة اللون + القمة والقاع + الشعر) */}
+        {isLeather3DOpen && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              title="اسحب لتعديل حجم تبويب خامات 3D (نقر مزدوج للإعادة)"
+              data-dragging={activeResizer === 'leather-3d' ? 'true' : undefined}
+              onPointerDown={(e) => startPanelResize('leather-3d', e)}
+              onPointerMove={movePanelResize}
+              onPointerUp={endPanelResize}
+              onPointerCancel={endPanelResize}
+              onDoubleClick={() => setLeather3DWidth(740)}
+              className="panel-resizer-x"
+            />
+            <Leather3DStudioPanel
+              panelWidth={leather3DWidth}
+              isExpanded={leather3DWidth >= 820}
+              onToggleExpand={handleToggleExpandLeather3D}
+              onClose={() => setIsLeather3DOpen(false)}
+              onCaptureActiveLayerCanvas={handleCaptureActiveLayerForVectorize}
+              onInsertImageDataUrlToCanvas={handleInsertImageDataUrlToCanvas}
             />
           </>
         )}
@@ -4008,21 +4944,62 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-3">
+              {/* Resolution Level Selector up to 4K */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-xs text-[var(--studio-text-muted)]">
+                  <span>{lang === 'ar' ? 'مستوى الدقة (حتى 4K)' : 'Resolution Tier (up to 4K)'}</span>
+                  <span className="font-mono text-[var(--studio-text)]" dir="ltr">
+                    {(() => {
+                      const d = getExportDimensions(exportResolution);
+                      return `${d.width} × ${d.height} px`;
+                    })()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5" dir="ltr">
+                  {[
+                    { value: 0, label: '1×', sub: 'Original' },
+                    { value: 1024, label: '1K', sub: '1024px' },
+                    { value: 2048, label: '2K', sub: '2048px' },
+                    { value: 3072, label: '3K', sub: '3072px' },
+                    { value: 4096, label: '4K', sub: '4096px' },
+                  ].map((tier) => {
+                    const active = exportResolution === tier.value;
+                    return (
+                      <button
+                        key={tier.value}
+                        type="button"
+                        onClick={() => setExportResolution(tier.value)}
+                        className={`py-1.5 px-1 rounded-lg border text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#0084ff] border-[#0084ff] text-white font-bold'
+                            : 'bg-[var(--studio-panel-alt)] border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+                        }`}
+                      >
+                        <div className="text-xs font-bold leading-tight">{tier.label}</div>
+                        <div className={`text-[9.5px] leading-tight ${active ? 'text-white/85' : 'opacity-70'}`}>
+                          {tier.sub}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
-                  handleDownloadPng();
+                  handleDownloadPng(exportResolution);
                   setShowExportModal(false);
                 }}
-                className="w-full text-left p-3.5 rounded-lg bg-[var(--studio-panel-alt)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] flex items-center justify-between transition-colors"
+                className="w-full text-left p-3.5 rounded-lg bg-[var(--studio-panel-alt)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] flex items-center justify-between transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-2.5">
                   <Layers className="w-4 h-4 text-[var(--studio-text-muted)]" />
                   <span className="text-sm font-medium text-[var(--studio-text)]">
                     {lang === 'ar'
-                      ? 'تصدير الصفحة الحالية كصورة PNG'
-                      : 'Export Active Page as PNG'}
+                      ? `تصدير الصفحة الحالية كصورة PNG (${exportResolution >= 4096 ? '4K' : exportResolution >= 3072 ? '3K' : exportResolution >= 2048 ? '2K' : exportResolution >= 1024 ? '1K' : 'الحجم الأصلي'})`
+                      : `Export Active Page as PNG (${exportResolution >= 4096 ? '4K' : exportResolution >= 3072 ? '3K' : exportResolution >= 2048 ? '2K' : exportResolution >= 1024 ? '1K' : 'Original'})`}
                   </span>
                 </div>
                 <Download className="w-4 h-4 text-[var(--studio-text-muted)]" />
@@ -4076,6 +5053,14 @@ export default function App() {
         sources={readyHtmlState.sources}
         initialSourceId={readyHtmlState.initialId}
         onClose={() => setReadyHtmlState((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* GitHub Pages Publishing Center & 404/Blank-Page Troubleshooter */}
+      <GitHubPublishModal
+        open={showGitHubPublishModal}
+        lang={lang}
+        onClose={() => setShowGitHubPublishModal(false)}
+        onNotify={setToast}
       />
     </div>
   );

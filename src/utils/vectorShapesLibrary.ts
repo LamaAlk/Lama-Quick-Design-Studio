@@ -60,6 +60,13 @@ export const VECTOR_SHAPES_LIBRARY: VectorShapeItem[] = [
     paths: ['M 50 16 A 42 34 0 1 0 50 84 A 42 34 0 1 0 50 16 Z'],
   },
   {
+    id: 'heart-parametric',
+    arName: 'قلب (قابل للتحكم بالزاوية)',
+    enName: 'Heart (Angle & Tip)',
+    category: 'rectangles',
+    paths: ['M 50 88 C 50 88 12 62 12 36 C 12 20 24 12 36 12 C 44 12 48 18 50 24 C 52 18 56 12 64 12 C 76 12 88 20 88 36 C 88 62 50 88 50 88 Z'],
+  },
+  {
     id: 'rect-snip-single',
     arName: 'شطف زاوية واحدة',
     enName: 'Snip Single Corner',
@@ -761,24 +768,60 @@ export const VECTOR_SHAPES_LIBRARY: VectorShapeItem[] = [
   },
 ];
 
+export function buildParametricHeartPath(cornerRoundness = 0): string {
+  // cornerRoundness: 0 (sharp classic point) .. 40 (soft rounded heart tip & fuller lobes)
+  const t = Math.max(0, Math.min(1, cornerRoundness / 40));
+  const dipY = (24 - t * 6).toFixed(1);
+  const tipOffset = (t * 9).toFixed(1);
+  const leftTipX = (50 - t * 6.5).toFixed(1);
+  const rightTipX = (50 + t * 6.5).toFixed(1);
+  const tipY = (88 - t * 3.5).toFixed(1);
+  const ctrlLowY = (88 - t * 1.5).toFixed(1);
+  if (t <= 0.02) {
+    return `M 50 88 C 50 88 12 62 12 36 C 12 20 24 12 36 12 C 44 12 48 18 50 ${dipY} C 52 18 56 12 64 12 C 76 12 88 20 88 36 C 88 62 50 88 50 88 Z`;
+  }
+  return `M ${leftTipX} ${tipY} Q 50 ${(Number(ctrlLowY) + Number(tipOffset) * 0.25).toFixed(1)} ${rightTipX} ${tipY} C 74 72 88 56 88 36 C 88 20 76 12 64 12 C 56 12 52 18 50 ${dipY} C 48 18 44 12 36 12 C 24 12 12 20 12 36 C 12 56 26 72 ${leftTipX} ${tipY} Z`;
+}
+
+export function resolveShapePaths(item: VectorShapeItem, cornerRoundness = 0): string[] {
+  if (item.id === 'heart-parametric' || item.id === 'geo-heart') {
+    return [buildParametricHeartPath(cornerRoundness)];
+  }
+  if (item.id === 'rect-sharp' || item.id === 'rect-rounded') {
+    const r = Math.max(0, Math.min(32, item.id === 'rect-rounded' ? Math.max(8, cornerRoundness * 0.8) : cornerRoundness * 0.8));
+    if (r <= 0.5) return ['M 8 18 L 92 18 L 92 82 L 8 82 Z'];
+    const x1 = (8 + r).toFixed(1);
+    const x2 = (92 - r).toFixed(1);
+    const y1 = (18 + r).toFixed(1);
+    const y2 = (82 - r).toFixed(1);
+    return [`M ${x1} 18 L ${x2} 18 Q 92 18 92 ${y1} L 92 ${y2} Q 92 82 ${x2} 82 L ${x1} 82 Q 8 82 8 ${y2} L 8 ${y1} Q 8 18 ${x1} 18 Z`];
+  }
+  return item.paths;
+}
+
 export function buildShapeSvgMarkup(
   item: VectorShapeItem,
   color: string,
   style: 'fill' | 'stroke' | 'both',
   strokeWidth = 3,
-  size = 220
+  size = 220,
+  rotationDeg = 0,
+  cornerRoundness = 0
 ): string {
   const fill = style === 'stroke' ? 'none' : color;
   const stroke = style === 'fill' ? 'none' : color;
   const sw = ((strokeWidth / Math.max(40, size)) * 100).toFixed(2);
-  const pathTags = item.paths
+  const resolvedPaths = resolveShapePaths(item, cornerRoundness);
+  const pathTags = resolvedPaths
     .map(
       (d) =>
-        `  <path d="${d}" fill="${fill}" fill-rule="evenodd" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" />`
+        `    <path d="${d}" fill="${fill}" fill-rule="evenodd" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round" />`
     )
     .join('\n');
   const textTag = item.innerText
-    ? `\n  <text x="50" y="61" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="38" fill="${color}">${item.innerText}</text>`
+    ? `\n    <text x="50" y="61" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="38" fill="${color}">${item.innerText}</text>`
     : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}">\n${pathTags}${textTag}\n</svg>`;
+  const rotAttr = rotationDeg ? ` transform="rotate(${rotationDeg} 50 50)"` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}">\n  <g${rotAttr}>\n${pathTags}${textTag}\n  </g>\n</svg>`;
 }
+

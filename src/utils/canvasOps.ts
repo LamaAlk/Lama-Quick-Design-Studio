@@ -13,6 +13,7 @@ import {
 } from '../types/editor';
 import { clamp, hexToRgb } from './color';
 import { getCalligraphyBrush, sampleRotationProfile } from './calligraphyVector';
+import { applyAdvancedColorGradingToCanvas, hasAdvancedPixelEffects } from './colorFilters';
 
 export function createCanvas(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -53,7 +54,8 @@ export function hasActiveEffects(effects: LayerEffects): boolean {
     effects.invert > 0 ||
     effects.sepia > 0 ||
     effects.grayscale > 0 ||
-    effects.tintAmount > 0
+    effects.tintAmount > 0 ||
+    hasAdvancedPixelEffects(effects)
   );
 }
 
@@ -1366,6 +1368,10 @@ function renderSingleRasterLayer(
       lCtx.drawImage(layer.canvas, 0, 0);
       lCtx.restore();
 
+      if (hasAdvancedPixelEffects(layer.effects)) {
+        applyAdvancedColorGradingToCanvas(localBuf, layer.effects);
+      }
+
       if (layer.effects.tintAmount > 0) {
         lCtx.save();
         lCtx.globalCompositeOperation = 'source-atop';
@@ -1404,6 +1410,10 @@ function renderSingleRasterLayer(
     tCtx.scale(layer.scaleX, layer.scaleY);
     tCtx.drawImage(layer.canvas, 0, 0);
     tCtx.restore();
+
+    if (hasAdvancedPixelEffects(layer.effects)) {
+      applyAdvancedColorGradingToCanvas(temp, layer.effects);
+    }
 
     // Optional element-level color tint
     if (layer.effects.tintAmount > 0) {
@@ -1455,6 +1465,10 @@ function renderIndependentEffectLayer(
   }
   fCtx.drawImage(compositeSoFar, 0, 0);
   fCtx.restore();
+
+  if (hasAdvancedPixelEffects(layer.effects)) {
+    applyAdvancedColorGradingToCanvas(filtered, layer.effects);
+  }
 
   if (layer.effects.tintAmount > 0) {
     fCtx.save();
@@ -1918,4 +1932,130 @@ export function drawCloneStampSegment(
 
   return { lastSource };
 }
+
+/**
+ * Fill either the active selection mask (or the entire target layer if no selection)
+ * with a solid color and opacity, properly accounting for layer offset and scale.
+ */
+export function fillSelectionOnCanvas(
+  targetCanvas: HTMLCanvasElement,
+  colorHex: string,
+  opacityPct: number,
+  selectionMask: HTMLCanvasElement | null,
+  layerX = 0,
+  layerY = 0,
+  layerScaleX = 1,
+  layerScaleY = 1
+): void {
+  const ctx = targetCanvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = targetCanvas.width;
+  const h = targetCanvas.height;
+  const alpha = clamp(opacityPct / 100, 0.01, 1);
+
+  if (!selectionMask) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = colorHex;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+    return;
+  }
+
+  const fillStamp = createCanvas(w, h);
+  const fCtx = fillStamp.getContext('2d');
+  if (!fCtx) return;
+
+  const sx = Math.abs(layerScaleX) < 0.001 ? 1 : layerScaleX;
+  const sy = Math.abs(layerScaleY) < 0.001 ? 1 : layerScaleY;
+
+  fCtx.save();
+  fCtx.scale(1 / sx, 1 / sy);
+  fCtx.translate(-layerX, -layerY);
+  fCtx.drawImage(selectionMask, 0, 0);
+  fCtx.restore();
+
+  fCtx.save();
+  fCtx.globalCompositeOperation = 'source-in';
+  fCtx.globalAlpha = alpha;
+  fCtx.fillStyle = colorHex;
+  fCtx.fillRect(0, 0, w, h);
+  fCtx.restore();
+
+  ctx.save();
+  ctx.drawImage(fillStamp, 0, 0);
+  ctx.restore();
+}
+
+/**
+ * Flood-fill matching color pixels (contiguous or global color match) on the target layer,
+ * optionally constrained by an active selection mask.
+ */
+export function floodFillByColorOnCanvas(
+  targetCanvas: HTMLCanvasElement,
+  sampleSourceCanvas: HTMLCanvasElement,
+  pageClickX: number,
+  pageClickY: number,
+  colorHex: string,
+  tolerance: number,
+  contiguous: boolean,
+  opacityPct: number,
+  selectionMask: HTMLCanvasElement | null,
+  layerX = 0,
+  layerY = 0,
+  layerScaleX = 1,
+  layerScaleY = 1
+): void {
+  const colorMask = createMagicWandMask(
+    sampleSourceCanvas,
+    pageClickX,
+    pageClickY,
+    tolerance,
+    contiguous
+  );
+
+  // Intersect with active selection mask if present
+  if (selectionMask) {
+    const mCtx = colorMask.getContext('2d');
+    if (mCtx) {
+      mCtx.save();
+      mCtx.globalCompositeOperation = 'destination-in';
+      mCtx.drawImage(selectionMask, 0, 0);
+      mCtx.restore();
+    }
+  }
+
+  fillSelectionOnCanvas(
+    targetCanvas,
+    colorHex,
+    opacityPct,
+    colorMask,
+    layerX,
+    layerY,
+    layerScaleX,
+    layerScaleY
+  );
+}
+
+/**
+ * Samples the exact visible composite pixel color at page coordinates (x, y).
+ * Returns uppercase hex (#RRGGBB) or null if out of bounds / fully transparent.
+ */
+export function sampleCompositePixelHex(
+  compositeCanvas: HTMLCanvasElement | null,
+  x: number,
+  y: number
+): string | null {
+  if (!compositeCanvas) return null;
+  const ctx = compositeCanvas.getContext('2d');
+  if (!ctx) return null;
+  const px = clamp(Math.floor(x), 0, Math.max(0, compositeCanvas.width - 1));
+  const py = clamp(Math.floor(y), 0, Math.max(0, compositeCanvas.height - 1));
+  const data = ctx.getImageData(px, py, 1, 1).data;
+  if (data[3] === 0) return null;
+  const toHex = (n: number) => n.toString(16).padStart(2, '0');
+  return `#${toHex(data[0])}${toHex(data[1])}${toHex(data[2])}`.toUpperCase();
+}
+
 

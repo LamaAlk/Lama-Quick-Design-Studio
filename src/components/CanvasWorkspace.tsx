@@ -7,6 +7,7 @@ import {
   EditorLayer,
   EditorPage,
   EffectLayer,
+  FillMode,
   GradientConfig,
   RasterLayer,
   SelectionBooleanMode,
@@ -34,6 +35,7 @@ import {
   getContentBounds,
   renderComposite,
   renderSelectionOverlay,
+  sampleCompositePixelHex,
 } from '../utils/canvasOps';
 import { clamp } from '../utils/color';
 import { ZoomIn, ZoomOut } from 'lucide-react';
@@ -103,6 +105,14 @@ interface CanvasWorkspaceProps {
   zoom?: number;
   onChangeZoom?: (next: number) => void;
   onCompleteBrushStroke?: (points: StrokePoint[]) => void;
+  fillMode?: FillMode;
+  onPickEyedropperColor?: (hex: string) => void;
+  onFillSelection?: () => void;
+  onFloodFillAtPoint?: (
+    pageX: number,
+    pageY: number,
+    sampleSource: HTMLCanvasElement
+  ) => void;
 }
 
 interface BoxBounds {
@@ -164,6 +174,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   zoom: controlledZoom,
   onChangeZoom,
   onCompleteBrushStroke,
+  fillMode = 'selection',
+  onPickEyedropperColor,
+  onFillSelection,
+  onFloodFillAtPoint,
 }) => {
   const compositeRef = useRef<HTMLCanvasElement | null>(null);
   const selectionOverlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -193,6 +207,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     p2: { x: number; y: number };
   } | null>(null);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
+  const [eyedropperPreviewHex, setEyedropperPreviewHex] = useState<string | null>(null);
   const [cloneLiveSource, setCloneLiveSource] = useState<{ x: number; y: number } | null>(null);
   const [isDragOverFile, setIsDragOverFile] = useState(false);
   const cloneSnapshotRef = useRef<{
@@ -237,7 +252,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       | 'crop-rect'
       | 'slice-line'
       | 'select-split-line'
-      | 'gradient-drag';
+      | 'gradient-drag'
+      | 'eyedropper-drag';
     startX: number;
     startY: number;
     lastX: number;
@@ -456,6 +472,68 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         axisLock: 'none',
         effectiveMode: mode,
       };
+      return;
+    }
+
+    // Eyedropper (Color Picker from ANY visible image/layer on canvas!) — also works with Alt+Click on Brush/Fill
+    if (
+      activeTool === 'eyedropper' ||
+      (e.altKey && (activeTool === 'brush' || activeTool === 'fill'))
+    ) {
+      const picked = sampleCompositePixelHex(compositeRef.current, x, y);
+      if (picked) {
+        setEyedropperPreviewHex(picked);
+        onPickEyedropperColor?.(picked);
+      }
+      interactionRef.current = {
+        active: true,
+        kind: 'eyedropper-drag',
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        strokeDistance: 0,
+        origLayerX: 0,
+        origLayerY: 0,
+        origScaleX: 1,
+        origScaleY: 1,
+        origMaskW: 0,
+        origMaskH: 0,
+        axisLock: 'none',
+        effectiveMode: mode,
+      };
+      return;
+    }
+
+    // Paint Bucket / Fill Tool (Fill Entire Selection OR Flood-Fill by Color)
+    if (activeTool === 'fill') {
+      if (fillMode === 'selection') {
+        onFillSelection?.();
+        return;
+      }
+      // Fill by Color: sample from composite (or active layer if non-empty) so user can fill directly on images or empty layers above images!
+      const sampleSource =
+        activeLayer && activeLayer.type === 'raster' && compositeRef.current
+          ? (() => {
+              const tmp = createCanvas(page.width, page.height);
+              const tCtx = tmp.getContext('2d');
+              if (tCtx) {
+                tCtx.save();
+                tCtx.translate(activeLayer.x, activeLayer.y);
+                tCtx.scale(activeLayer.scaleX, activeLayer.scaleY);
+                tCtx.drawImage(activeLayer.canvas, 0, 0);
+                tCtx.restore();
+              }
+              // Check if active layer has pixels at clicked point; if completely transparent, sample composite image so filling on a new layer above a photo works effortlessly!
+              const px = clamp(Math.floor(x), 0, Math.max(0, page.width - 1));
+              const py = clamp(Math.floor(y), 0, Math.max(0, page.height - 1));
+              const alphaAtClick = tCtx ? tCtx.getImageData(px, py, 1, 1).data[3] : 0;
+              return alphaAtClick > 0 ? tmp : compositeRef.current;
+            })()
+          : compositeRef.current;
+      if (sampleSource) {
+        onFloodFillAtPoint?.(x, y, sampleSource);
+      }
       return;
     }
 
@@ -1078,7 +1156,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const { x, y } = toCanvasCoords(e.clientX, e.clientY);
     setCursorPos({ x, y });
 
+    if (activeTool === 'eyedropper') {
+      const hoverHex = sampleCompositePixelHex(compositeRef.current, x, y);
+      setEyedropperPreviewHex(hoverHex);
+    }
+
     if (!st.active) return;
+
+    if (st.kind === 'eyedropper-drag') {
+      const picked = sampleCompositePixelHex(compositeRef.current, x, y);
+      if (picked) {
+        setEyedropperPreviewHex(picked);
+        onPickEyedropperColor?.(picked);
+      }
+      return;
+    }
 
     const shift = e.shiftKey || virtualShiftRef.current;
 
@@ -1652,9 +1744,31 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
-          onPointerLeave={() => setCursorPos(null)}
+          onPointerLeave={() => {
+            setCursorPos(null);
+            setEyedropperPreviewHex(null);
+          }}
           className={`w-full h-full block touch-none ${cursorClass}`}
         />
+
+        {/* Live Eyedropper Color Swatch Loupe */}
+        {activeTool === 'eyedropper' && cursorPos && eyedropperPreviewHex && (
+          <div
+            style={{
+              left: `${Math.round(cursorPos.x * zoom) + 16}px`,
+              top: `${Math.max(6, Math.round(cursorPos.y * zoom) - 34)}px`,
+            }}
+            className="absolute z-40 pointer-events-none flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#141418]/95 border border-white/25 shadow-xl"
+          >
+            <span
+              className="w-4 h-4 rounded-sm border border-white/40 shrink-0"
+              style={{ backgroundColor: eyedropperPreviewHex }}
+            />
+            <span className="font-mono text-[10.5px] font-bold text-white tabular-nums" dir="ltr">
+              {eyedropperPreviewHex}
+            </span>
+          </div>
+        )}
 
         {/* Animated Selection Marching Ants Overlay */}
         <canvas

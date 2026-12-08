@@ -11,6 +11,8 @@ interface MaterialForgePanelProps {
   proceduralTexture: ProceduralVectorTextureConfig;
   onChangeProceduralTexture: (next: ProceduralVectorTextureConfig) => void;
   onInsertVectorSvgToCanvas: (svgMarkup: string, label: string) => void;
+  onCaptureActiveLayerCanvas: () => HTMLCanvasElement | null;
+  onInsertThreeLayersIntoCanvas: (layers: { label: string; svgMarkup: string }[]) => void;
   onApplyProceduralTo3D: (config: ProceduralVectorTextureConfig) => void;
   onExportHtmlCode: (svgMarkup: string, title: string) => void;
   onClose: () => void;
@@ -24,6 +26,8 @@ export const MaterialForgePanel: React.FC<MaterialForgePanelProps> = ({
   proceduralTexture,
   onChangeProceduralTexture,
   onInsertVectorSvgToCanvas,
+  onCaptureActiveLayerCanvas,
+  onInsertThreeLayersIntoCanvas,
   onApplyProceduralTo3D,
   onExportHtmlCode,
   onClose,
@@ -79,6 +83,8 @@ export const MaterialForgePanel: React.FC<MaterialForgePanelProps> = ({
           proceduralTexture={proceduralTexture}
           onChangeProceduralTexture={onChangeProceduralTexture}
           onInsertVectorSvgToCanvas={onInsertVectorSvgToCanvas}
+          onCaptureActiveLayerCanvas={onCaptureActiveLayerCanvas}
+          onInsertThreeLayersIntoCanvas={onInsertThreeLayersIntoCanvas}
           onApplyProceduralTo3D={onApplyProceduralTo3D}
           onExportHtmlCode={onExportHtmlCode}
         />

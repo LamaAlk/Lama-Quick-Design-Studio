@@ -7,8 +7,10 @@ import {
   History,
   Lasso,
   Layers,
+  PaintBucket,
   Paintbrush,
   PenTool,
+  Pipette,
   Scan,
   Scissors,
   Slash,
@@ -54,6 +56,8 @@ type Circle1SliceId =
 type Circle2SliceId =
   | SelectionActionId
   | 'brush'
+  | 'fill'
+  | 'eyedropper'
   | 'eraser'
   | 'healing-brush'
   | 'clone-stamp'
@@ -154,6 +158,18 @@ const CIRCLE2_ITEMS: WedgeItem<Circle2SliceId>[] = [
     arLabel: 'فرشاة الرسم',
     enLabel: 'Brush',
     icon: <Paintbrush className="w-2.5 h-2.5" />,
+  },
+  {
+    id: 'fill',
+    arLabel: 'تعبئة اللون',
+    enLabel: 'Fill',
+    icon: <PaintBucket className="w-2.5 h-2.5" />,
+  },
+  {
+    id: 'eyedropper',
+    arLabel: 'سحب اللون',
+    enLabel: 'Eyedropper',
+    icon: <Pipette className="w-2.5 h-2.5" />,
   },
   {
     id: 'eraser',

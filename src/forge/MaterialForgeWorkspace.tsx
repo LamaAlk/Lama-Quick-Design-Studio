@@ -55,6 +55,8 @@ interface MaterialForgeWorkspaceProps {
   proceduralTexture?: ProceduralVectorTextureConfig;
   onChangeProceduralTexture?: (next: ProceduralVectorTextureConfig) => void;
   onInsertVectorSvgToCanvas?: (svgMarkup: string, label: string) => void;
+  onCaptureActiveLayerCanvas?: () => HTMLCanvasElement | null;
+  onInsertThreeLayersIntoCanvas?: (layers: { label: string; svgMarkup: string }[]) => void;
   onApplyProceduralTo3D?: (config: ProceduralVectorTextureConfig) => void;
   onExportHtmlCode?: (svgMarkup: string, title: string) => void;
 }
@@ -187,6 +189,8 @@ export const MaterialForgeWorkspace: React.FC<MaterialForgeWorkspaceProps> = ({
   proceduralTexture: controlledProceduralTexture,
   onChangeProceduralTexture,
   onInsertVectorSvgToCanvas,
+  onCaptureActiveLayerCanvas,
+  onInsertThreeLayersIntoCanvas,
   onApplyProceduralTo3D,
   onExportHtmlCode,
 }) => {
@@ -621,7 +625,9 @@ export const MaterialForgeWorkspace: React.FC<MaterialForgeWorkspaceProps> = ({
             config={activeProceduralTexture}
             onChangeConfig={handleProceduralTextureChange}
             onSendToStudioLibrary={onSendToStudioLibrary}
+            onCaptureActiveLayerCanvas={onCaptureActiveLayerCanvas}
             onInsertIntoCanvas={onInsertVectorSvgToCanvas}
+            onInsertThreeLayersIntoCanvas={onInsertThreeLayersIntoCanvas}
             onApplyTo3DRevolve={onApplyProceduralTo3D}
             onExportHtmlCode={onExportHtmlCode}
           />

@@ -1043,7 +1043,7 @@ async function startServer() {
     return null;
   };
 
-  const sendStandaloneAttachment = (_req: Request, res: Response) => {
+  const sendStandaloneAttachment = (downloadName: string) => (_req: Request, res: Response) => {
     const filePath = resolveStaticAsset('lama-quick-design-studio.html');
     if (!filePath) {
       res.status(404).send('Standalone HTML bundle not found.');
@@ -1052,20 +1052,46 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="lama-quick-design-studio.html"'
+      `attachment; filename="${downloadName}"`
     );
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.sendFile(filePath);
   };
 
-  app.get('/download', sendStandaloneAttachment);
-  app.get('/download/lama-quick-design-studio.html', sendStandaloneAttachment);
+  app.get('/download', sendStandaloneAttachment('lama-quick-design-studio.html'));
+  app.get('/download/lama-quick-design-studio.html', sendStandaloneAttachment('lama-quick-design-studio.html'));
+  app.get('/download/lama-ipad.html', sendStandaloneAttachment('lama-ipad.html'));
+  app.get('/download/index.html', sendStandaloneAttachment('index.html'));
+  app.get('/download/github-pages-site.zip', (_req: Request, res: Response) => {
+    const filePath = resolveStaticAsset('github-pages-site.zip');
+    if (!filePath) {
+      res.status(404).send('GitHub Pages ZIP package not found.');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="github-pages-site.zip"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.sendFile(filePath);
+  });
 
   app.get('/save-to-device.html', (_req: Request, res: Response) => {
     const filePath = resolveStaticAsset('save-to-device.html');
     if (!filePath) {
       res.status(404).send('Save page not found.');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(filePath);
+  });
+
+  // Fast, zero-HMR direct route optimized for opening straight inside Chrome on iPad!
+  app.get('/ipad', (_req: Request, res: Response) => {
+    const filePath = resolveStaticAsset('lama-quick-design-studio.html');
+    if (!filePath) {
+      res.status(404).send('iPad standalone HTML bundle not found.');
       return;
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');

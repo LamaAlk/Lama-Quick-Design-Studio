@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { UITheme } from '../types/editor';
 import {
+  ArrowLeftRight,
+  BookOpen,
+  ChevronDown,
   Circle,
   Code2,
   Columns2,
@@ -14,6 +17,7 @@ import {
   Maximize2,
   Minimize2,
   Moon,
+  Palette,
   Redo2,
   Sun,
   Undo2,
@@ -29,6 +33,7 @@ interface TopToolbarProps {
   onToggleFullscreen: () => void;
   pageWidth: number;
   pageHeight: number;
+  onResizePage: (width: number, height: number) => void;
   selectedItemBounds: {
     label: string;
     width: number;
@@ -37,6 +42,7 @@ interface TopToolbarProps {
     y?: number;
   } | null;
   onNewPage: () => void;
+  onOpenImage: (file: File) => void;
   onUploadImage: (file: File) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -44,6 +50,7 @@ interface TopToolbarProps {
   canRedo: boolean;
   onOpenExportModal: () => void;
   onOpenReadyHtmlModal: () => void;
+  onOpenGitHubPublish: () => void;
   showRadialMenus: boolean;
   onToggleRadialMenus: () => void;
   uiFontScale: number;
@@ -54,6 +61,10 @@ interface TopToolbarProps {
   onToggleSplitBrowser: () => void;
   isMaterialForgeOpen: boolean;
   onToggleMaterialForge: () => void;
+  isLeather3DOpen: boolean;
+  onToggleLeather3D: () => void;
+  isColorFiltersOpen: boolean;
+  onOpenColorFilters: () => void;
   isGuideOpen: boolean;
   onOpenGuide: () => void;
   libraryCount: number;
@@ -68,8 +79,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleFullscreen,
   pageWidth,
   pageHeight,
+  onResizePage,
   selectedItemBounds,
   onNewPage,
+  onOpenImage,
   onUploadImage,
   onUndo,
   onRedo,
@@ -77,6 +90,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   canRedo,
   onOpenExportModal,
   onOpenReadyHtmlModal,
+  onOpenGitHubPublish,
   showRadialMenus,
   onToggleRadialMenus,
   uiFontScale,
@@ -87,24 +101,66 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleSplitBrowser,
   isMaterialForgeOpen,
   onToggleMaterialForge,
+  isLeather3DOpen,
+  onToggleLeather3D,
+  isColorFiltersOpen,
+  onOpenColorFilters,
   isGuideOpen,
   onOpenGuide,
   libraryCount,
 }) => {
+  const openFileInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const sizePopoverRef = useRef<HTMLDivElement | null>(null);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [sizePresetsOpen, setSizePresetsOpen] = useState(false);
+  const [draftW, setDraftW] = useState<string>(String(Math.round(pageWidth)));
+  const [draftH, setDraftH] = useState<string>(String(Math.round(pageHeight)));
 
   useEffect(() => {
-    if (!fileMenuOpen) return;
+    setDraftW(String(Math.round(pageWidth)));
+    setDraftH(String(Math.round(pageHeight)));
+  }, [pageWidth, pageHeight]);
+
+  useEffect(() => {
+    if (!fileMenuOpen && !sizePresetsOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      if (fileMenuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setFileMenuOpen(false);
+      }
+      if (
+        sizePresetsOpen &&
+        sizePopoverRef.current &&
+        !sizePopoverRef.current.contains(e.target as Node)
+      ) {
+        setSizePresetsOpen(false);
       }
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [fileMenuOpen]);
+  }, [fileMenuOpen, sizePresetsOpen]);
+
+  const commitPageSize = (rawW = draftW, rawH = draftH) => {
+    const parsedW = Math.round(Number(rawW));
+    const parsedH = Math.round(Number(rawH));
+    const clampedW = Number.isFinite(parsedW) && parsedW > 0 ? Math.max(64, Math.min(8192, parsedW)) : Math.round(pageWidth);
+    const clampedH = Number.isFinite(parsedH) && parsedH > 0 ? Math.max(64, Math.min(8192, parsedH)) : Math.round(pageHeight);
+    setDraftW(String(clampedW));
+    setDraftH(String(clampedH));
+    if (clampedW !== Math.round(pageWidth) || clampedH !== Math.round(pageHeight)) {
+      onResizePage(clampedW, clampedH);
+    }
+  };
+
+  const PAGE_SIZE_PRESETS = [
+    { label: 'ستديو افتراضي', w: 960, h: 620 },
+    { label: 'مربع انستقرام (1:1)', w: 1080, h: 1080 },
+    { label: 'ستوري / ريلز (9:16)', w: 1080, h: 1920 },
+    { label: 'شاشة عرض (16:9)', w: 1920, h: 1080 },
+    { label: 'يوتيوب مصغّرة', w: 1280, h: 720 },
+    { label: 'بوستر A4 عمودي', w: 1240, h: 1754 },
+  ];
 
   const isAr = lang === 'ar';
 
@@ -123,19 +179,111 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </div>
         </div>
 
-        {/* Center: Live Page & Selected Element Pixel Dimensions */}
+        {/* Center: Editable Page Width × Height + Presets + Selected Element Dimensions */}
         <div
-          className="hidden sm:flex items-center gap-2 px-2.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0"
-          title="Page dimensions & selected layer/selection dimensions in pixels"
+          ref={sizePopoverRef}
+          className="relative flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0"
+          title={isAr ? 'تحرير عرض وطول الصفحة بالبكسل (اضغط Enter للتطبيق)' : 'Edit page width & height in pixels (press Enter to apply)'}
         >
-          <span className="text-[var(--studio-text-muted)]">
+          <span className="hidden md:inline text-[var(--studio-text-muted)] text-[10.5px]">
             {isAr ? 'الصفحة' : 'Page'}
           </span>
-          <span className="font-semibold text-[var(--studio-text)]">
-            {Math.round(pageWidth)}×{Math.round(pageHeight)}px
-          </span>
+
+          <div
+            dir="ltr"
+            className="flex items-center gap-1 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-md px-1.5 py-0.5"
+          >
+            <input
+              type="number"
+              min={64}
+              max={8192}
+              step={10}
+              aria-label={isAr ? 'عرض الصفحة' : 'Page Width'}
+              value={draftW}
+              onChange={(e) => setDraftW(e.target.value)}
+              onBlur={() => commitPageSize()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                  commitPageSize();
+                } else if (e.key === 'Escape') {
+                  setDraftW(String(Math.round(pageWidth)));
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-12 bg-transparent text-center font-semibold text-[11px] text-[var(--studio-text)] focus:outline-none focus:bg-[var(--studio-input)] rounded px-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-[var(--studio-text-muted)] text-[10px]">×</span>
+            <input
+              type="number"
+              min={64}
+              max={8192}
+              step={10}
+              aria-label={isAr ? 'طول الصفحة' : 'Page Height'}
+              value={draftH}
+              onChange={(e) => setDraftH(e.target.value)}
+              onBlur={() => commitPageSize()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                  commitPageSize();
+                } else if (e.key === 'Escape') {
+                  setDraftH(String(Math.round(pageHeight)));
+                  e.currentTarget.blur();
+                }
+              }}
+              className="w-12 bg-transparent text-center font-semibold text-[11px] text-[var(--studio-text)] focus:outline-none focus:bg-[var(--studio-input)] rounded px-0.5 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+            />
+            <span className="text-[9.5px] text-[var(--studio-text-muted)]">px</span>
+
+            <button
+              type="button"
+              onClick={() => onResizePage(Math.round(pageHeight), Math.round(pageWidth))}
+              title={isAr ? 'تبديل العرض والطول (أفقي ↔ عمودي)' : 'Swap Width & Height'}
+              className="p-0.5 rounded text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)] transition-colors cursor-pointer"
+            >
+              <ArrowLeftRight className="w-3 h-3" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSizePresetsOpen((v) => !v)}
+              title={isAr ? 'مقاسات صفحات جاهزة' : 'Page Size Presets'}
+              className="p-0.5 rounded text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)] transition-colors cursor-pointer"
+            >
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          </div>
+
+          {sizePresetsOpen && (
+            <div
+              dir="rtl"
+              className="absolute top-full right-0 mt-1.5 w-52 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] text-[var(--studio-text)] z-50"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-bold text-[var(--studio-text-muted)] border-b border-[var(--studio-border-subtle)]">
+                مقاسات جاهزة للصفحة
+              </div>
+              {PAGE_SIZE_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => {
+                    onResizePage(preset.w, preset.h);
+                    setSizePresetsOpen(false);
+                  }}
+                  className="w-full px-2.5 py-1.5 hover:bg-[var(--studio-surface-hover)] flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="font-medium truncate">{preset.label}</span>
+                  <span className="font-mono text-[10px] text-[var(--studio-text-muted)]" dir="ltr">
+                    {preset.w}×{preset.h}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
           {selectedItemBounds && (
-            <>
+            <div className="hidden lg:flex items-center gap-1.5">
               <span className="text-[var(--studio-border)]">·</span>
               <span className="text-[var(--studio-text-muted)]">
                 {selectedItemBounds.label}
@@ -143,7 +291,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <span className="font-semibold text-[var(--studio-accent-text)]">
                 {selectedItemBounds.width.toFixed(1)}×{selectedItemBounds.height.toFixed(1)}px
               </span>
-            </>
+            </div>
           )}
         </div>
 
@@ -169,6 +317,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
 
           <input
+            ref={openFileInputRef}
+            type="file"
+            accept="image/*,.svg"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) onOpenImage(f);
+              e.target.value = '';
+            }}
+          />
+          <input
             ref={fileInputRef}
             type="file"
             accept="image/*,.svg"
@@ -179,6 +338,42 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               e.target.value = '';
             }}
           />
+
+          {/* Direct Image Color Filters, Grading & Color Replacement Button */}
+          <button
+            type="button"
+            onClick={onOpenColorFilters}
+            title="فلاتر تغيير ألوان الصورة وأدوات تحرير واستبدال الألوان"
+            aria-pressed={isColorFiltersOpen}
+            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer ${
+              isColorFiltersOpen
+                ? 'bg-[#2563eb] text-white border-[#60a5fa]'
+                : 'bg-[#18181B] hover:bg-[#27272A] border-[#3F3F46] text-[#F4F4F5]'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 shrink-0" />
+            <span>فلاتر وألوان</span>
+          </button>
+
+          {/* Dedicated 3D Animal Leather Bookbinding Material Studio Tab */}
+          <button
+            type="button"
+            onClick={onToggleLeather3D}
+            title={
+              isLeather3DOpen
+                ? 'إغلاق تبويب خامات 3D (جلد الحيوانات للكتب)'
+                : 'فتح تبويب خامات 3D (خامة اللون + القمة والقاع + الشعر للكتب)'
+            }
+            aria-pressed={isLeather3DOpen}
+            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer ${
+              isLeather3DOpen
+                ? 'bg-[#c8a96a] text-[#14110b] border-[#f0d8a8]'
+                : 'bg-[#18181B] hover:bg-[#27272A] border-[#c8a96a]/55 text-[#f0d8a8]'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>خامات 3D للكتب</span>
+          </button>
 
           {/* Direct Standalone Material Maker (صانع المتيريال / مولد الخامات) Button */}
           <button
@@ -299,15 +494,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 />
                 <MenuItem
                   icon={<FolderOpen className="w-3.5 h-3.5" />}
-                  label={isAr ? 'فتح (Open)' : 'Open'}
+                  label={isAr ? 'فتح بحجمها الأصلي (Open)' : 'Open (New Page)'}
                   onClick={() => {
-                    fileInputRef.current?.click();
+                    openFileInputRef.current?.click();
                     setFileMenuOpen(false);
                   }}
                 />
                 <MenuItem
                   icon={<Upload className="w-3.5 h-3.5" />}
-                  label={isAr ? 'استيراد (Import)' : 'Import'}
+                  label={isAr ? 'استيراد للصفحة (Import)' : 'Import to Page'}
                   onClick={() => {
                     fileInputRef.current?.click();
                     setFileMenuOpen(false);
@@ -418,6 +613,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   badge="HTML"
                   onClick={() => {
                     onOpenReadyHtmlModal();
+                    setFileMenuOpen(false);
+                  }}
+                />
+                <MenuItem
+                  icon={<Globe className="w-3.5 h-3.5" />}
+                  label={isAr ? 'نشر على GitHub Pages...' : 'Publish to GitHub Pages...'}
+                  badge="PAGES"
+                  onClick={() => {
+                    onOpenGitHubPublish();
                     setFileMenuOpen(false);
                   }}
                 />

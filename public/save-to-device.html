@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>حفظ Lama | Quick Design Studio على جهازك</title>
+  <title>مركز تحميل ونشر Lama | Quick Design Studio على GitHub Pages</title>
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100dvh;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #1f2023;
-      color: #f3f4f6;
+      background: #141418;
+      color: #f4f4f5;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -19,102 +19,94 @@
     }
     .card {
       width: 100%;
-      max-width: 440px;
-      background: #26282c;
-      border: 1px solid #383b43;
-      border-radius: 16px;
+      max-width: 560px;
+      background: #1c1c22;
+      border: 1px solid #2e2e38;
+      border-radius: 14px;
       padding: 24px;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
     }
-    h1 { margin: 0 0 8px; font-size: 19px; }
-    p { margin: 0 0 18px; font-size: 13.5px; color: #b6bcc8; line-height: 1.7; }
-    .btn {
+    h1 { margin: 0 0 6px; font-size: 19px; color: #ffffff; }
+    .sub { margin: 0 0 18px; font-size: 13px; color: #a1a1aa; line-height: 1.65; }
+    .actions { display: grid; grid-template-columns: 1fr; gap: 10px; }
+    .btn-primary {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
       width: 100%;
-      padding: 13px 18px;
-      border: 1px solid #c8a96a;
-      border-radius: 10px;
-      background: #18191c;
-      color: #f5e1b5;
-      font-size: 15px;
+      padding: 13px 16px;
+      border: 0;
+      border-radius: 9px;
+      background: #0084ff;
+      color: #ffffff;
+      font-size: 14px;
       font-weight: 700;
+      text-decoration: none;
       cursor: pointer;
     }
-    .btn:active { transform: translateY(1px); }
-    .status {
-      margin-top: 14px;
-      font-size: 12.5px;
-      color: #a6adb9;
-      min-height: 20px;
+    .btn-primary:hover { background: #0073e6; }
+    .btn-secondary {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 11px 16px;
+      border: 1px solid #3a3a48;
+      border-radius: 9px;
+      background: #25252e;
+      color: #f4f4f5;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
     }
+    .btn-secondary:hover { background: #2f2f3b; }
+    .steps {
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid #2b2b34;
+      font-size: 12.5px;
+      color: #d4d4d8;
+      line-height: 1.8;
+    }
+    .steps h2 { margin: 0 0 8px; font-size: 13.5px; color: #ffffff; }
+    .steps ol { margin: 0; padding-right: 18px; }
+    .steps li { margin-bottom: 4px; }
     .meta {
-      margin-top: 12px;
+      margin-top: 14px;
       font-size: 11.5px;
       color: #8f96a3;
       direction: ltr;
       font-family: ui-monospace, monospace;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
     }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>Lama | Quick Design Studio</h1>
-    <p>اضغطي الزر لحفظ ملف التطبيق مباشرةً داخل جهازك (بدون إنترنت). بعد الحفظ افتحي الملف مباشرةً من <b>تطبيق الملفات ← التنزيلات</b> في الآيباد أو من المجلد الذي اخترتِه.</p>
-    <button id="saveBtn" class="btn">حفظ الملف على جهازي (.html)</button>
-    <a id="directLink" href="/download" download="lama-quick-design-studio.html" style="display:block;margin-top:10px;padding:10px 14px;border-radius:10px;background:#2f323a;color:#e5e7eb;text-decoration:none;font-size:13px;font-weight:600;border:1px solid #444854;">تنزيل مباشر سريع (iPad / Safari)</a>
-    <div id="status" class="status">جاهز للتنزيل — اضغطي أي زر بالأعلى للحفظ الفوري.</div>
-    <div class="meta">lama-quick-design-studio.html (1799.0 KB)</div>
+    <p class="sub">نسخة مستقلة بالكامل في ملف <b>index.html</b> واحد خالٍ من مشاكل الصفحة البيضاء وخطأ 404. جاهز للنشر المباشر على GitHub Pages أو التشغيل على الآيباد بدون إنترنت.</p>
+    <div class="actions">
+      <a href="/download/index.html" download="index.html" class="btn-primary">تحميل ملف index.html لـ GitHub Pages (2027.3 KB)</a>
+      <a href="/download/github-pages-site.zip" download="github-pages-site.zip" class="btn-secondary">تحميل حزمة النشر الكاملة ZIP (1015.7 KB · index.html + 404.html + .nojekyll)</a>
+    </div>
+    <div class="steps">
+      <h2>طريقة النشر في 4 خطوات (مضمونة بدون أخطاء):</h2>
+      <ol>
+        <li>تأكد أن مستودعك في GitHub عام <b>Public</b> (وليس Private).</li>
+        <li>ارفع ملف <b>index.html</b> (أو فك ضغط الـ ZIP وارفع ملفاته) مباشرة على الفرع <b>main</b>.</li>
+        <li>افتح <b>Settings ← Pages</b> واختر <b>Deploy from a branch</b> ثم <b>main</b> ثم <b>/(root)</b> واضغط <b>Save</b>.</li>
+        <li>انتظر 45 ثانية وافتح الرابط الكامل <code>https://username.github.io/repo-name/</code>.</li>
+      </ol>
+    </div>
+    <div class="meta">
+      <span>index.html (2027.3 KB)</span>
+      <span>github-pages-site.zip (1015.7 KB)</span>
+    </div>
   </div>
-  <script>
-    let cachedText = null;
-    const statusEl = document.getElementById('status');
-    async function loadBundle() {
-      if (cachedText) return cachedText;
-      const res = await fetch('/lama-quick-design-studio.html', { cache: 'no-store' });
-      if (!res.ok) throw new Error('تعذر تحميل الملف');
-      cachedText = await res.text();
-      return cachedText;
-    }
-    function forceDownload(text) {
-      const blob = new Blob([text], { type: 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'lama-quick-design-studio.html';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-    }
-    async function saveToDevice(usePicker) {
-      try {
-        statusEl.textContent = 'جاري الحفظ على جهازك...';
-        const text = await loadBundle();
-        if (usePicker && typeof window.showSaveFilePicker === 'function') {
-          try {
-            const handle = await window.showSaveFilePicker({
-              suggestedName: 'lama-quick-design-studio.html',
-              types: [{ description: 'HTML File', accept: { 'text/html': ['.html'] } }],
-            });
-            const writable = await handle.createWritable();
-            await writable.write(text);
-            await writable.close();
-            statusEl.textContent = 'تم حفظ الملف في المسار الذي اخترتِه على جهازك بنجاح.';
-            return;
-          } catch (err) {
-            if (err && err.name === 'AbortError') {
-              statusEl.textContent = 'تم إلغاء الاختيار — يمكنك الضغط مجدداً للحفظ.';
-              return;
-            }
-          }
-        }
-        forceDownload(text);
-        statusEl.textContent = 'تم بدء تنزيل الملف على جهازك (تحققي من مجلد التنزيلات / الملفات).';
-      } catch (e) {
-        window.location.href = '/download';
-      }
-    }
-    document.getElementById('saveBtn').addEventListener('click', () => saveToDevice(true));
-  </script>
 </body>
 </html>

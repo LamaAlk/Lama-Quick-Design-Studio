@@ -1810,11 +1810,590 @@ export function createGlassBlurWindowsPage(width = 960, height = 620): EditorPag
 }
 
 /**
- * Generates the initial 4-Page Showcase Document:
+ * Helper: Exact 3D projection matching renderCanvasWith3DTransform in canvasOps.ts
+ * so glowing arrow tips and optical flares lock with sub-pixel precision onto each 3D card edge!
+ */
+function projectCardAnchor3D(
+  bounds: { x: number; y: number; width: number; height: number },
+  t3d: Transform3D,
+  u: number,
+  v: number
+): { x: number; y: number } {
+  const deg = Math.PI / 180;
+  const rx = Math.max(-78, Math.min(78, t3d.rotateX)) * deg;
+  const ry = Math.max(-78, Math.min(78, t3d.rotateY)) * deg;
+  const rz = Math.max(-180, Math.min(180, t3d.rotateZ)) * deg;
+  const persp = Math.max(260, t3d.perspective || 950);
+
+  const cosX = Math.cos(rx), sinX = Math.sin(rx);
+  const cosY = Math.cos(ry), sinY = Math.sin(ry);
+  const cosZ = Math.cos(rz), sinZ = Math.sin(rz);
+
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+  const lx = (u - 0.5) * bounds.width;
+  const ly = (v - 0.5) * bounds.height;
+
+  const y1 = ly * cosX;
+  const z1 = ly * sinX;
+  const x2 = lx * cosY + z1 * sinY;
+  const z2 = -lx * sinY + z1 * cosY;
+  const x3 = x2 * cosZ - y1 * sinZ;
+  const y3 = x2 * sinZ + y1 * cosZ;
+
+  const factor = persp / Math.max(110, persp - z2);
+  return {
+    x: cx + x3 * factor,
+    y: cy + y3 * factor,
+  };
+}
+
+/**
+ * Draws a single ultra-clean floating dark frosted holographic glass card
+ * with uneven icy-blue specular edge highlights and zero text (ready to customize).
+ */
+function buildHologramGlassCardLayer(
+  canvasWidth: number,
+  canvasHeight: number,
+  opts: {
+    layerName: string;
+    x: number;
+    y: number;
+    cardW: number;
+    cardH: number;
+    glowAnchorU: number;
+    glowAnchorV: number;
+    brightCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    transform3d: Transform3D;
+  }
+): RasterLayer {
+  const layer = createBlankRasterLayer(canvasWidth, canvasHeight, opts.layerName);
+  const ctx = layer.canvas.getContext('2d')!;
+  const { x, y, cardW: w, cardH: h } = opts;
+  const r = 10;
+
+  ctx.save();
+
+  // 1. Dark smoked translucent holographic glass body
+  const bodyGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+  bodyGrad.addColorStop(0, 'rgba(18, 40, 78, 0.44)');
+  bodyGrad.addColorStop(0.45, 'rgba(8, 17, 36, 0.62)');
+  bodyGrad.addColorStop(1, 'rgba(12, 30, 62, 0.48)');
+
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  // Clip interior optical reflections inside the glass card
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.clip();
+
+  // 2. Soft diagonal studio glass reflection band
+  const glassSheen = ctx.createLinearGradient(x, y, x + w * 0.85, y + h * 0.85);
+  glassSheen.addColorStop(0, 'rgba(150, 210, 255, 0.14)');
+  glassSheen.addColorStop(0.28, 'rgba(110, 185, 255, 0.04)');
+  glassSheen.addColorStop(0.62, 'rgba(255, 255, 255, 0)');
+  glassSheen.addColorStop(1, 'rgba(72, 162, 255, 0.1)');
+  ctx.fillStyle = glassSheen;
+  ctx.fillRect(x, y, w, h);
+
+  // 3. Radiant electric-blue bounce glow bleeding into the glass from the arrow contact edge
+  const gx = x + opts.glowAnchorU * w;
+  const gy = y + opts.glowAnchorV * h;
+  const bounce = ctx.createRadialGradient(gx, gy, 4, gx, gy, Math.max(w, h) * 0.72);
+  bounce.addColorStop(0, 'rgba(76, 188, 255, 0.34)');
+  bounce.addColorStop(0.32, 'rgba(32, 128, 255, 0.16)');
+  bounce.addColorStop(0.68, 'rgba(14, 66, 170, 0.05)');
+  bounce.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bounce;
+  ctx.fillRect(x, y, w, h);
+
+  // 4. Subtle inner frosted bevel highlight
+  ctx.strokeStyle = 'rgba(148, 212, 255, 0.14)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, r - 1);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // 5. Crisp multi-stop crystal rim border with specular white-blue light catches
+  const isLeftBright = opts.brightCorner === 'top-left' || opts.brightCorner === 'bottom-left';
+  const isTopBright = opts.brightCorner === 'top-left' || opts.brightCorner === 'top-right';
+  const rimGrad = ctx.createLinearGradient(
+    isLeftBright ? x : x + w,
+    isTopBright ? y : y + h,
+    isLeftBright ? x + w : x,
+    isTopBright ? y + h : y
+  );
+  rimGrad.addColorStop(0, 'rgba(235, 248, 255, 0.94)');
+  rimGrad.addColorStop(0.24, 'rgba(130, 206, 255, 0.62)');
+  rimGrad.addColorStop(0.55, 'rgba(56, 122, 212, 0.34)');
+  rimGrad.addColorStop(0.84, 'rgba(128, 204, 255, 0.66)');
+  rimGrad.addColorStop(1, 'rgba(220, 242, 255, 0.88)');
+
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = rimGrad;
+  ctx.beginPath();
+  ctx.roundRect(x + 0.8, y + 0.8, w - 1.6, h - 1.6, r);
+  ctx.stroke();
+
+  // 6. Localized hot specular glint along the arrow contact edge
+  const edgeGlint = ctx.createRadialGradient(gx, gy, 1, gx, gy, 42);
+  edgeGlint.addColorStop(0, 'rgba(240, 252, 255, 0.95)');
+  edgeGlint.addColorStop(0.35, 'rgba(90, 200, 255, 0.55)');
+  edgeGlint.addColorStop(1, 'rgba(30, 130, 255, 0)');
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = edgeGlint;
+  ctx.beginPath();
+  ctx.roundRect(x + 0.8, y + 0.8, w - 1.6, h - 1.6, r);
+  ctx.stroke();
+
+  ctx.restore();
+
+  layer.originalCanvas = cloneCanvas(layer.canvas);
+  layer.transform3d = { ...opts.transform3d };
+  return layer;
+}
+
+/**
+ * Draws a glowing volumetric electric-blue optical star flare at (x, y)
+ */
+function drawOpticalBlueFlare(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  intensity = 1
+): void {
+  ctx.save();
+  // Outer soft cobalt atmospheric bloom
+  const outer = ctx.createRadialGradient(x, y, 0, x, y, radius * 2.2);
+  outer.addColorStop(0, `rgba(110, 210, 255, ${(0.55 * intensity).toFixed(3)})`);
+  outer.addColorStop(0.28, `rgba(34, 138, 255, ${(0.32 * intensity).toFixed(3)})`);
+  outer.addColorStop(0.65, `rgba(14, 72, 195, ${(0.1 * intensity).toFixed(3)})`);
+  outer.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = outer;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 2.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle horizontal & vertical anamorphic flare streaks
+  const streakLen = radius * 1.45;
+  const hGrad = ctx.createLinearGradient(x - streakLen, y, x + streakLen, y);
+  hGrad.addColorStop(0, 'rgba(90, 195, 255, 0)');
+  hGrad.addColorStop(0.5, `rgba(215, 245, 255, ${(0.72 * intensity).toFixed(3)})`);
+  hGrad.addColorStop(1, 'rgba(90, 195, 255, 0)');
+  ctx.strokeStyle = hGrad;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x - streakLen, y);
+  ctx.lineTo(x + streakLen, y);
+  ctx.stroke();
+
+  const vGrad = ctx.createLinearGradient(x, y - streakLen * 0.65, x, y + streakLen * 0.65);
+  vGrad.addColorStop(0, 'rgba(90, 195, 255, 0)');
+  vGrad.addColorStop(0.5, `rgba(195, 238, 255, ${(0.5 * intensity).toFixed(3)})`);
+  vGrad.addColorStop(1, 'rgba(90, 195, 255, 0)');
+  ctx.strokeStyle = vGrad;
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(x, y - streakLen * 0.65);
+  ctx.lineTo(x, y + streakLen * 0.65);
+  ctx.stroke();
+
+  // Hot white-cyan core
+  const core = ctx.createRadialGradient(x, y, 0, x, y, radius * 0.45);
+  core.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, intensity).toFixed(3)})`);
+  core.addColorStop(0.45, `rgba(165, 232, 255, ${(0.85 * intensity).toFixed(3)})`);
+  core.addColorStop(1, 'rgba(40, 165, 255, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draws a 3-pass glowing neon-blue perspective arrow along a polyline with crisp directional arrowhead
+ */
+function drawGlowingNeonArrow(
+  ctx: CanvasRenderingContext2D,
+  pts: { x: number; y: number }[],
+  opts?: { withArrowhead?: boolean; headSize?: number; secondary?: boolean }
+): void {
+  if (pts.length < 2) return;
+  const withHead = opts?.withArrowhead !== false;
+  const headSize = opts?.headSize ?? 11;
+  const secondary = Boolean(opts?.secondary);
+
+  const last = pts[pts.length - 1];
+  const prev = pts[pts.length - 2];
+  const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
+
+  const tracePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+  };
+
+  const traceHead = () => {
+    const spread = 0.46;
+    const x1 = last.x - Math.cos(angle - spread) * headSize;
+    const y1 = last.y - Math.sin(angle - spread) * headSize;
+    const x2 = last.x - Math.cos(angle + spread) * headSize;
+    const y2 = last.y - Math.sin(angle + spread) * headSize;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(last.x, last.y);
+    ctx.lineTo(x2, y2);
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Pass 1: Wide soft electric-blue volumetric bloom
+  ctx.shadowColor = secondary ? 'rgba(30, 130, 255, 0.55)' : 'rgba(30, 145, 255, 0.92)';
+  ctx.shadowBlur = secondary ? 12 : 20;
+  ctx.strokeStyle = secondary ? 'rgba(38, 146, 255, 0.24)' : 'rgba(38, 152, 255, 0.42)';
+  ctx.lineWidth = secondary ? 5 : 8.5;
+  tracePath();
+  ctx.stroke();
+  if (withHead) {
+    traceHead();
+    ctx.stroke();
+  }
+
+  // Pass 2: Medium cyan-blue plasma glow
+  ctx.shadowColor = 'rgba(72, 198, 255, 0.9)';
+  ctx.shadowBlur = secondary ? 6 : 10;
+  ctx.strokeStyle = secondary ? 'rgba(78, 190, 255, 0.55)' : 'rgba(84, 206, 255, 0.88)';
+  ctx.lineWidth = secondary ? 2.1 : 3.2;
+  tracePath();
+  ctx.stroke();
+  if (withHead) {
+    traceHead();
+    ctx.stroke();
+  }
+
+  // Pass 3: Razor-sharp hot icy-white core
+  ctx.shadowBlur = 2;
+  ctx.strokeStyle = secondary ? 'rgba(205, 240, 255, 0.72)' : 'rgba(238, 251, 255, 0.98)';
+  ctx.lineWidth = secondary ? 1 : 1.5;
+  tracePath();
+  ctx.stroke();
+  if (withHead) {
+    traceHead();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * PAGE 5: Holographic 3D Glass Cards Network (Cards + Luminous Blue Arrows + Cosmic Dark Blue Background ONLY)
+ * Every card, the glowing arrows, the optical edge flares, and the dark cosmic backdrop are independent editable layers!
+ */
+export function createHologramGlassNetworkPage(width = 960, height = 620): EditorPage {
+  // 1. Deep Obsidian Cosmic Blue Studio Background + Subtle Floor Specular Reflection
+  const bgLayer = createBlankRasterLayer(width, height, 'الخلفية الكونية الزرقاء');
+  const bg = bgLayer.canvas.getContext('2d')!;
+
+  const baseGrad = bg.createLinearGradient(0, 0, width, height);
+  baseGrad.addColorStop(0, '#01050d');
+  baseGrad.addColorStop(0.5, '#030a18');
+  baseGrad.addColorStop(1, '#01040b');
+  bg.fillStyle = baseGrad;
+  bg.fillRect(0, 0, width, height);
+
+  const hubX = Math.round(width * 0.492);
+  const hubY = Math.round(height * 0.525);
+
+  // Deep central sapphire atmospheric aura
+  const centerAura = bg.createRadialGradient(hubX, hubY, 12, hubX, hubY, width * 0.46);
+  centerAura.addColorStop(0, 'rgba(24, 114, 240, 0.34)');
+  centerAura.addColorStop(0.28, 'rgba(13, 62, 152, 0.2)');
+  centerAura.addColorStop(0.62, 'rgba(6, 26, 72, 0.08)');
+  centerAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  bg.fillStyle = centerAura;
+  bg.fillRect(0, 0, width, height);
+
+  // Soft glossy studio floor reflection beneath the floating center & lower cards
+  bg.save();
+  bg.translate(hubX, hubY + 95);
+  bg.scale(1.85, 0.42);
+  const floorGlow = bg.createRadialGradient(0, 0, 10, 0, 0, 210);
+  floorGlow.addColorStop(0, 'rgba(34, 134, 255, 0.24)');
+  floorGlow.addColorStop(0.45, 'rgba(16, 74, 180, 0.11)');
+  floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  bg.fillStyle = floorGlow;
+  bg.beginPath();
+  bg.arc(0, 0, 210, 0, Math.PI * 2);
+  bg.fill();
+  bg.restore();
+
+  // Soft corner vignette for rich depth
+  const vig = bg.createRadialGradient(
+    width * 0.5,
+    height * 0.5,
+    width * 0.28,
+    width * 0.5,
+    height * 0.5,
+    width * 0.68
+  );
+  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1, 'rgba(0, 2, 8, 0.62)');
+  bg.fillStyle = vig;
+  bg.fillRect(0, 0, width, height);
+
+  bgLayer.originalCanvas = cloneCanvas(bgLayer.canvas);
+
+  // 2. Define the 6 Floating 3D Holographic Frosted-Glass Cards (Clean, No Text, Individually Movable & 3D-Tiltable!)
+  const cardSpecs: {
+    name: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    glowU: number;
+    glowV: number;
+    brightCorner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+    t3d: Transform3D;
+  }[] = [
+    // 01: Top-Right
+    {
+      name: 'بطاقة زجاجية 01 (أعلى اليمين)',
+      x: 486,
+      y: 34,
+      w: 184,
+      h: 162,
+      glowU: 0.28,
+      glowV: 1.0,
+      brightCorner: 'top-right',
+      t3d: { rotateX: 5, rotateY: -20, rotateZ: 3, perspective: 740, depthShadow: 14, sheen: 22 },
+    },
+    // 02: Mid-Right
+    {
+      name: 'بطاقة زجاجية 02 (يمين)',
+      x: 706,
+      y: 138,
+      w: 184,
+      h: 162,
+      glowU: 0.0,
+      glowV: 0.72,
+      brightCorner: 'top-right',
+      t3d: { rotateX: 5, rotateY: -25, rotateZ: 4, perspective: 720, depthShadow: 16, sheen: 24 },
+    },
+    // 03: Bottom-Right
+    {
+      name: 'بطاقة زجاجية 03 (أسفل اليمين)',
+      x: 672,
+      y: 358,
+      w: 192,
+      h: 166,
+      glowU: 0.0,
+      glowV: 0.24,
+      brightCorner: 'top-right',
+      t3d: { rotateX: 6, rotateY: -24, rotateZ: 3, perspective: 720, depthShadow: 18, sheen: 24 },
+    },
+    // 04: Bottom-Center
+    {
+      name: 'بطاقة زجاجية 04 (أسفل المنتصف)',
+      x: 374,
+      y: 440,
+      w: 196,
+      h: 152,
+      glowU: 0.44,
+      glowV: 0.0,
+      brightCorner: 'top-left',
+      t3d: { rotateX: 4, rotateY: 0, rotateZ: 0, perspective: 820, depthShadow: 16, sheen: 18 },
+    },
+    // 05: Bottom-Left
+    {
+      name: 'بطاقة زجاجية 05 (أسفل اليسار)',
+      x: 78,
+      y: 342,
+      w: 192,
+      h: 166,
+      glowU: 1.0,
+      glowV: 0.34,
+      brightCorner: 'top-left',
+      t3d: { rotateX: 6, rotateY: 25, rotateZ: -3, perspective: 720, depthShadow: 18, sheen: 24 },
+    },
+    // 06: Top-Left
+    {
+      name: 'بطاقة زجاجية 06 (أعلى اليسار)',
+      x: 114,
+      y: 114,
+      w: 194,
+      h: 166,
+      glowU: 1.0,
+      glowV: 0.8,
+      brightCorner: 'top-left',
+      t3d: { rotateX: 5, rotateY: 22, rotateZ: -3, perspective: 740, depthShadow: 16, sheen: 22 },
+    },
+  ];
+
+  const cardLayers = cardSpecs.map((spec) =>
+    buildHologramGlassCardLayer(width, height, {
+      layerName: spec.name,
+      x: spec.x,
+      y: spec.y,
+      cardW: spec.w,
+      cardH: spec.h,
+      glowAnchorU: spec.glowU,
+      glowAnchorV: spec.glowV,
+      brightCorner: spec.brightCorner,
+      transform3d: spec.t3d,
+    })
+  );
+
+  // Compute exact 3D-projected contact points on each card rim
+  const anchors = cardSpecs.map((spec) =>
+    projectCardAnchor3D(
+      { x: spec.x, y: spec.y, width: spec.w, height: spec.h },
+      spec.t3d,
+      spec.glowU,
+      spec.glowV
+    )
+  );
+  // Secondary anchors for subtle architectural cross-connectors matching the reference
+  const card5LowerAnchor = projectCardAnchor3D(
+    { x: cardSpecs[4].x, y: cardSpecs[4].y, width: cardSpecs[4].w, height: cardSpecs[4].h },
+    cardSpecs[4].t3d,
+    1.0,
+    0.64
+  );
+  const card4RightAnchor = projectCardAnchor3D(
+    { x: cardSpecs[3].x, y: cardSpecs[3].y, width: cardSpecs[3].w, height: cardSpecs[3].h },
+    cardSpecs[3].t3d,
+    1.0,
+    0.46
+  );
+  const card3LowerLeftAnchor = projectCardAnchor3D(
+    { x: cardSpecs[2].x, y: cardSpecs[2].y, width: cardSpecs[2].w, height: cardSpecs[2].h },
+    cardSpecs[2].t3d,
+    0.0,
+    0.68
+  );
+
+  // 3. Luminous Electric-Blue Arrows & Precision Perspective Connectors Layer
+  const arrowsLayer = createBlankRasterLayer(width, height, 'الأسهم والتوصيلات المضيئة');
+  const ac = arrowsLayer.canvas.getContext('2d')!;
+
+  // Subtle geometric hub ring at center nexus (clean minimal energy origin — no cube!)
+  ac.save();
+  ac.strokeStyle = 'rgba(84, 198, 255, 0.36)';
+  ac.lineWidth = 1.2;
+  ac.beginPath();
+  ac.arc(hubX, hubY, 22, 0, Math.PI * 2);
+  ac.stroke();
+  ac.strokeStyle = 'rgba(130, 222, 255, 0.22)';
+  ac.lineWidth = 1;
+  ac.beginPath();
+  ac.arc(hubX, hubY, 36, 0, Math.PI * 2);
+  ac.stroke();
+  ac.restore();
+
+  // Arrow 01 -> Top-Right Card
+  drawGlowingNeonArrow(ac, [
+    { x: hubX + 18, y: hubY - 12 },
+    { x: anchors[0].x, y: hubY - 62 },
+    anchors[0],
+  ]);
+
+  // Arrow 02 -> Mid-Right Card (with sleek architectural elbow bend matching the reference!)
+  drawGlowingNeonArrow(ac, [
+    { x: hubX + 20, y: hubY + 2 },
+    { x: hubX + 112, y: hubY + 2 },
+    anchors[1],
+  ]);
+
+  // Arrow 03 -> Bottom-Right Card
+  drawGlowingNeonArrow(ac, [
+    { x: hubX + 18, y: hubY + 12 },
+    anchors[2],
+  ]);
+
+  // Arrow 04 -> Bottom-Center Card
+  drawGlowingNeonArrow(ac, [
+    { x: hubX, y: hubY + 18 },
+    anchors[3],
+  ]);
+
+  // Arrow 05 -> Bottom-Left Card (Main beam + secondary subtle laser ray)
+  drawGlowingNeonArrow(ac, [
+    { x: hubX - 20, y: hubY + 8 },
+    anchors[4],
+  ]);
+  drawGlowingNeonArrow(
+    ac,
+    [
+      { x: hubX - 18, y: hubY + 24 },
+      card5LowerAnchor,
+    ],
+    { withArrowhead: false, secondary: true }
+  );
+
+  // Arrow 06 -> Top-Left Card
+  drawGlowingNeonArrow(ac, [
+    { x: hubX - 18, y: hubY - 8 },
+    anchors[5],
+  ]);
+
+  // Subtle glowing linking connector between Card 04 right rim and Card 03 lower-left rim
+  drawGlowingNeonArrow(
+    ac,
+    [
+      card4RightAnchor,
+      { x: (card4RightAnchor.x + card3LowerLeftAnchor.x) * 0.52, y: card3LowerLeftAnchor.y + 8 },
+      card3LowerLeftAnchor,
+    ],
+    { withArrowhead: true, headSize: 9, secondary: true }
+  );
+
+  arrowsLayer.originalCanvas = cloneCanvas(arrowsLayer.canvas);
+
+  // 4. Top Optical Glow Flares Layer (screen blend mode) so contact points illuminate the glass rims!
+  const flaresLayer = createBlankRasterLayer(width, height, 'توهج نقاط الاتصال (إضاءة)');
+  flaresLayer.blendMode = 'screen';
+  const fc = flaresLayer.canvas.getContext('2d')!;
+
+  // Central nexus luminous star flare
+  drawOpticalBlueFlare(fc, hubX, hubY, 26, 1.0);
+
+  // Contact node flares right where each arrow meets its holographic card rim
+  anchors.forEach((pt) => {
+    drawOpticalBlueFlare(fc, pt.x, pt.y, 16, 0.92);
+  });
+  drawOpticalBlueFlare(fc, card3LowerLeftAnchor.x, card3LowerLeftAnchor.y, 10, 0.55);
+
+  flaresLayer.originalCanvas = cloneCanvas(flaresLayer.canvas);
+
+  return {
+    id: nextId('page'),
+    name: 'بطاقات هولوغرام 3D',
+    width,
+    height,
+    // Top-to-bottom UI order: Flares -> 6 Editable 3D Glass Cards -> Glowing Arrows -> Cosmic Background
+    layers: [flaresLayer, ...cardLayers, arrowsLayer, bgLayer],
+    activeLayerId: cardLayers[3].id,
+  };
+}
+
+/**
+ * Generates the initial 5-Page Showcase Document:
  * - Page 1: Arabic 3D Floating Glass Cards on White Background
  * - Page 2: Supercharged 5-Layer Neon Card (Code Style Engine)
  * - Page 3: Smoked Frosted Glass Folder on White Background
  * - Page 4: Blurred Background + Frosted Glass Blur Windows Dashboard
+ * - Page 5: Holographic 3D Dark Glass Cards + Luminous Blue Arrows + Cosmic Background
  */
 export function createStarterPages(width = 960, height = 620): EditorPage[] {
   return [
@@ -1822,9 +2401,10 @@ export function createStarterPages(width = 960, height = 620): EditorPage[] {
     createSuperchargedNeonPage(width, height),
     createSmokedGlassFolderPage(width, height),
     createGlassBlurWindowsPage(width, height),
+    createHologramGlassNetworkPage(width, height),
   ];
 }
 
 export function createStarterPage(width = 960, height = 620): EditorPage {
-  return createArabic3DCardsPage(width, height);
+  return createHologramGlassNetworkPage(width, height);
 }

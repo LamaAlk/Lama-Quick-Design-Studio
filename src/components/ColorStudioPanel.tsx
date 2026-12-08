@@ -40,6 +40,10 @@ interface ColorStudioPanelProps {
   onAddCustomSwatch: (hex: string) => void;
   onDeleteSwatch?: (hex: string) => void;
   onExtractPalette: (source: 'layer' | 'composite') => void;
+  isEyedropperActive?: boolean;
+  onActivateEyedropper?: () => void;
+  isFillToolActive?: boolean;
+  onActivateFillTool?: () => void;
   compact?: boolean;
 }
 
@@ -138,6 +142,10 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
   onAddCustomSwatch,
   onDeleteSwatch,
   onExtractPalette,
+  isEyedropperActive = false,
+  onActivateEyedropper,
+  isFillToolActive = false,
+  onActivateFillTool,
   compact = false,
 }) => {
   const [palettePage, setPalettePage] = useState<number>(0);
@@ -736,6 +744,36 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             >
               {colorMode}
             </button>
+            {onActivateEyedropper && (
+              <button
+                type="button"
+                onClick={onActivateEyedropper}
+                title="قطارة سحب اللون من أي صورة داخل العمل (I)"
+                aria-label="Eyedropper"
+                className={`p-1 rounded border transition-colors shrink-0 cursor-pointer ${
+                  isEyedropperActive
+                    ? 'bg-[#0084ff] border-[#0084ff] text-white'
+                    : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+                }`}
+              >
+                <Pipette className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onActivateFillTool && (
+              <button
+                type="button"
+                onClick={onActivateFillTool}
+                title="أداة التعبئة — تعبئة كل المحدد أو حسب اللون (G)"
+                aria-label="Fill Tool"
+                className={`p-1 rounded border transition-colors shrink-0 cursor-pointer ${
+                  isFillToolActive
+                    ? 'bg-[#0084ff] border-[#0084ff] text-white'
+                    : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+                }`}
+              >
+                <PaintBucket className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <div className="flex justify-center">
