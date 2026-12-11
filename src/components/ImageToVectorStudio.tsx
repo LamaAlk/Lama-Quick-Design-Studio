@@ -19,7 +19,11 @@ import {
 interface ImageToVectorStudioProps {
   activeColorHex: string;
   onCaptureActiveLayerCanvas: () => HTMLCanvasElement | null;
-  onInsertVectorizedSvg: (result: VectorizeResult, label: string) => void;
+  onInsertVectorizedSvg: (
+    result: VectorizeResult,
+    label: string,
+    separateLayers?: boolean
+  ) => void;
 }
 
 export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
@@ -33,8 +37,9 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
   const [sourceVersion, setSourceVersion] = useState<number>(0);
 
   const [options, setOptions] = useState<VectorizeOptions>({
-    mode: 'color',
-    colorCount: 6,
+    mode: 'gradient',
+    colorCount: 5,
+    gradientSensitivity: 36,
     monoThreshold: 145,
     polygonReduction: 48,
     smoothCurves: true,
@@ -167,8 +172,19 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
 
       {/* Smart Polygon Reduction & Tracing Controls */}
       <div className="rounded-lg bg-[var(--studio-surface)] border border-[var(--studio-border)] p-2 flex flex-col gap-2">
-        {/* Color vs Monochrome Mode */}
-        <div className="grid grid-cols-2 gap-1">
+        {/* Smart Gradient vs Flat Color vs Monochrome Mode */}
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            onClick={() => setOptions((o) => ({ ...o, mode: 'gradient' }))}
+            className={`py-1 rounded text-[9.5px] font-bold border cursor-pointer transition-colors ${
+              options.mode === 'gradient'
+                ? 'bg-[#0084ff] text-white border-[#0084ff]'
+                : 'bg-[var(--studio-panel-alt)] text-[var(--studio-text-muted)] border-[var(--studio-border)]'
+            }`}
+          >
+            تدرج ذكي
+          </button>
           <button
             type="button"
             onClick={() => setOptions((o) => ({ ...o, mode: 'color' }))}
@@ -178,7 +194,7 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
                 : 'bg-[var(--studio-panel-alt)] text-[var(--studio-text-muted)] border-[var(--studio-border)]'
             }`}
           >
-            ملوّن (متعدد الطبقات)
+            ألوان مسطّحة
           </button>
           <button
             type="button"
@@ -189,7 +205,7 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
                 : 'bg-[var(--studio-panel-alt)] text-[var(--studio-text-muted)] border-[var(--studio-border)]'
             }`}
           >
-            أحادي / أيقونة
+            أحادي
           </button>
         </div>
 
@@ -215,25 +231,8 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
           />
         </label>
 
-        {/* Color Count or Mono Threshold */}
-        {options.mode === 'color' ? (
-          <label className="flex flex-col gap-0.5">
-            <div className="flex items-center justify-between text-[9.5px] text-[var(--studio-text-muted)]">
-              <span>عدد الألوان</span>
-              <span className="font-mono tabular-nums">{options.colorCount}</span>
-            </div>
-            <input
-              type="range"
-              min={2}
-              max={12}
-              value={options.colorCount}
-              onChange={(e) =>
-                setOptions((o) => ({ ...o, colorCount: Number(e.target.value) }))
-              }
-              className="studio-slider"
-            />
-          </label>
-        ) : (
+        {/* Shape Count / Color Count or Mono Threshold */}
+        {options.mode === 'mono' ? (
           <label className="flex flex-col gap-0.5">
             <div className="flex items-center justify-between text-[9.5px] text-[var(--studio-text-muted)]">
               <span>عتبة التفاصيل</span>
@@ -250,6 +249,53 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
               className="studio-slider"
             />
           </label>
+        ) : (
+          <>
+            <label className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between text-[9.5px] text-[var(--studio-text-muted)]">
+                <span>
+                  {options.mode === 'gradient' ? 'عدد الأشكال اللونية' : 'عدد الألوان'}
+                </span>
+                <span className="font-mono tabular-nums font-bold text-[var(--studio-text)]">
+                  {options.colorCount}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={2}
+                max={12}
+                value={options.colorCount}
+                onChange={(e) =>
+                  setOptions((o) => ({ ...o, colorCount: Number(e.target.value) }))
+                }
+                className="studio-slider"
+              />
+            </label>
+
+            {options.mode === 'gradient' && (
+              <label className="flex flex-col gap-0.5">
+                <div className="flex items-center justify-between text-[9.5px] text-[var(--studio-text-muted)]">
+                  <span>دمج وفحص التدرجات</span>
+                  <span className="font-mono tabular-nums">
+                    {options.gradientSensitivity ?? 36}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={10}
+                  max={80}
+                  value={options.gradientSensitivity ?? 36}
+                  onChange={(e) =>
+                    setOptions((o) => ({
+                      ...o,
+                      gradientSensitivity: Number(e.target.value),
+                    }))
+                  }
+                  className="studio-slider"
+                />
+              </label>
+            )}
+          </>
         )}
 
         {/* Noise Filter */}
@@ -283,7 +329,7 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
             />
             <span>منحنيات ناعمة</span>
           </label>
-          {options.mode === 'color' && (
+          {options.mode !== 'mono' && (
             <label className="flex items-center gap-1 cursor-pointer">
               <input
                 type="checkbox"
@@ -308,17 +354,57 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
               viewBox={`0 0 ${result.width} ${result.height}`}
               className="max-w-full max-h-full"
             >
-              {result.paths.map((p, idx) => (
-                <path
-                  key={idx}
-                  d={p.d}
-                  fill={p.color}
-                  fillRule="evenodd"
-                  stroke={showNodes ? '#38bdf8' : p.color}
-                  strokeWidth={showNodes ? Math.max(0.8, result.width * 0.004) : 0.3}
-                  strokeLinejoin="round"
-                />
-              ))}
+              <defs>
+                {result.paths.map((p) => {
+                  const g = p.gradient;
+                  if (!g) return null;
+                  if (g.type === 'radial') {
+                    return (
+                      <radialGradient
+                        key={g.id}
+                        id={`prev_${g.id}`}
+                        gradientUnits="userSpaceOnUse"
+                        cx={g.cx}
+                        cy={g.cy}
+                        r={g.r}
+                      >
+                        {g.stops.map((s, si) => (
+                          <stop key={si} offset={`${s.offset}%`} stopColor={s.color} />
+                        ))}
+                      </radialGradient>
+                    );
+                  }
+                  return (
+                    <linearGradient
+                      key={g.id}
+                      id={`prev_${g.id}`}
+                      gradientUnits="userSpaceOnUse"
+                      x1={g.x1}
+                      y1={g.y1}
+                      x2={g.x2}
+                      y2={g.y2}
+                    >
+                      {g.stops.map((s, si) => (
+                        <stop key={si} offset={`${s.offset}%`} stopColor={s.color} />
+                      ))}
+                    </linearGradient>
+                  );
+                })}
+              </defs>
+              {result.paths.map((p, idx) => {
+                const fillRef = p.gradient ? `url(#prev_${p.gradient.id})` : p.color;
+                return (
+                  <path
+                    key={idx}
+                    d={p.d}
+                    fill={fillRef}
+                    fillRule="evenodd"
+                    stroke={showNodes ? '#38bdf8' : fillRef}
+                    strokeWidth={showNodes ? Math.max(0.8, result.width * 0.004) : 0.3}
+                    strokeLinejoin="round"
+                  />
+                );
+              })}
               {showNodes &&
                 result.paths.slice(0, 6).map((p, pIdx) =>
                   p.rings.map((ring, rIdx) =>
@@ -350,6 +436,37 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
             </button>
           </div>
 
+          {/* Detected Gradient / Color Shapes Swatch Strip */}
+          {result.paths.length > 0 && (
+            <div className="px-2 py-1 border-t border-[var(--studio-border-subtle)] bg-[var(--studio-panel)] flex items-center justify-between gap-1.5">
+              <span className="text-[9px] font-bold text-[var(--studio-text-muted)] shrink-0">
+                {result.paths.length} أشكال{' '}
+                {result.gradientCount > 0 ? `(${result.gradientCount} تدرج)` : ''}
+              </span>
+              <div data-preserve-size="true" className="flex items-center gap-1 flex-wrap justify-end">
+                {result.paths.map((p, idx) => {
+                  const bg = p.gradient
+                    ? p.gradient.type === 'radial'
+                      ? `radial-gradient(circle, ${p.gradient.stops.map((s) => `${s.color} ${s.offset}%`).join(', ')})`
+                      : `linear-gradient(135deg, ${p.gradient.stops.map((s) => `${s.color} ${s.offset}%`).join(', ')})`
+                    : p.color;
+                  return (
+                    <span
+                      key={idx}
+                      title={
+                        p.gradient
+                          ? `شكل #${idx + 1} (${p.gradient.type === 'radial' ? 'تدرج دائري' : 'تدرج خطي'})`
+                          : `شكل #${idx + 1} (${p.color})`
+                      }
+                      className="w-4 h-4 rounded-sm border border-black/20 inline-block shrink-0"
+                      style={{ background: bg }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Exact Polygon Count Before -> After Reduction */}
           <div className="px-2 py-1.5 border-t border-[var(--studio-border-subtle)] bg-[var(--studio-panel-alt)] flex items-center justify-between text-[9.5px] font-mono tabular-nums">
             <span className="text-[var(--studio-text-muted)]">
@@ -368,12 +485,22 @@ export const ImageToVectorStudio: React.FC<ImageToVectorStudioProps> = ({
           <div className="p-2 flex flex-col gap-1.5">
             <button
               type="button"
-              onClick={() => onInsertVectorizedSvg(result, sourceLabel || 'فيكتور')}
+              onClick={() => onInsertVectorizedSvg(result, sourceLabel || 'فيكتور', false)}
               className="w-full py-1.5 px-2 rounded-md bg-[#c8a96a] hover:bg-[#d8bc82] text-[#141518] text-[10px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>إدراج في الكانفاس كطبقة فيكتور</span>
             </button>
+            {result.paths.length > 1 && (
+              <button
+                type="button"
+                onClick={() => onInsertVectorizedSvg(result, sourceLabel || 'فيكتور', true)}
+                className="w-full py-1 px-2 rounded-md bg-[var(--studio-panel-alt)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] text-[var(--studio-text)] text-[9.5px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <Layers className="w-3 h-3" />
+                <span>إدراج كل شكل لوني ({result.paths.length}) في طبقة منفصلة</span>
+              </button>
+            )}
             <div className="grid grid-cols-2 gap-1">
               <button
                 type="button"

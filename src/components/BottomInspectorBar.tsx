@@ -174,7 +174,11 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
 
   return (
     <div
-      style={panelHeight ? { height: `${panelHeight}px` } : undefined}
+      style={{
+        height: panelHeight
+          ? `${panelHeight}px`
+          : 'var(--studio-keyboard-dock-height, 132px)',
+      }}
       className="hidden md:flex flex-col shrink-0 bg-[var(--studio-panel-alt)] border-t border-[var(--studio-border)] select-none overflow-hidden"
     >
       {/* Clean Tab Headers Strip (Zero Scrollbar) */}
@@ -182,7 +186,18 @@ export const BottomInspectorBar: React.FC<BottomInspectorBarProps> = ({
         <div className="flex items-center gap-1">
           <TabHeader
             active={activeTab === 'brush'}
-            onClick={() => setActiveTab('brush')}
+            onClick={() => {
+              setActiveTab('brush');
+              if (
+                activeTool !== 'brush' &&
+                activeTool !== 'eraser' &&
+                activeTool !== 'restore' &&
+                activeTool !== 'healing-brush' &&
+                activeTool !== 'clone-stamp'
+              ) {
+                onSelectTool?.('brush');
+              }
+            }}
             icon={<Paintbrush className="w-3 h-3" />}
             label="الفرشاة"
           />

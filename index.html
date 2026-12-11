@@ -15,11 +15,40 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Tajawal:wght@300;400;500;700;800&display=swap" rel="stylesheet" />
   </head>
   <body class="bg-[var(--studio-bg)] text-[var(--studio-text)] antialiased overflow-hidden overscroll-none">
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      window.__loadStaticLama = function () {
+        if (window.__LAMA_APP_MOUNTED__ || window.__LAMA_STATIC_LOADING__) return;
+        window.__LAMA_STATIC_LOADING__ = true;
+        window.__LAMA_STANDALONE__ = true;
+        var link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = './app-bundle.css';
+        document.head.appendChild(link);
+        var s = document.createElement('script');
+        s.src = './app-bundle.js';
+        document.body.appendChild(s);
+      };
+      if (
+        location.protocol === 'file:' ||
+        location.hostname.endsWith('.github.io')
+      ) {
+        window.addEventListener('DOMContentLoaded', function () {
+          window.__loadStaticLama();
+        });
+      } else {
+        window.setTimeout(function () {
+          var r = document.getElementById('root');
+          if (!window.__LAMA_APP_MOUNTED__ && r && r.childElementCount === 0) {
+            window.__loadStaticLama();
+          }
+        }, 650);
+      }
+    </script>
+    <script type="module" src="/src/main.tsx" onerror="window.__loadStaticLama && window.__loadStaticLama()"></script>
   </body>
 </html>
 

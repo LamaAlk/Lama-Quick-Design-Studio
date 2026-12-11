@@ -165,8 +165,16 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
   const gradBoxRef = useRef<HTMLDivElement | null>(null);
 
   const draggingMode = useRef<
-    'ring' | 'square' | 'grad-start' | 'grad-end' | { stopId: string } | null
+    | 'ring'
+    | 'square'
+    | 'grad-start'
+    | 'grad-end'
+    | { stopId: string }
+    | { spreadStopId: string; centerX: number; centerY: number }
+    | null
   >(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastStopTapRef = useRef<{ id: string; time: number }>({ id: '', time: 0 });
 
   const currentHex = hslToHex(color);
   const [r, g, b] = hslToRgb(color.h, color.s, color.l);
@@ -278,18 +286,88 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
         ),
       });
     } else if (mode && typeof mode === 'object' && 'stopId' in mode) {
+      if (gradient.mode === 'point') {
+        onChangeGradient({
+          ...gradient,
+          stops: gradient.stops.map((s) =>
+            s.id === mode.stopId ? { ...s, x: +nx.toFixed(3), y: +ny.toFixed(3) } : s
+          ),
+        });
+      } else {
+        const dx = gradient.endX - gradient.startX;
+        const dy = gradient.endY - gradient.startY;
+        const lenSq = dx * dx + dy * dy;
+        const proj =
+          lenSq > 0.0001
+            ? clamp(((nx - gradient.startX) * dx + (ny - gradient.startY) * dy) / lenSq, 0.02, 0.98)
+            : 0.5;
+        const px = gradient.startX + dx * proj;
+        const py = gradient.startY + dy * proj;
+        onChangeGradient({
+          ...gradient,
+          stops: gradient.stops.map((s) =>
+            s.id === mode.stopId
+              ? { ...s, offset: +proj.toFixed(3), x: +px.toFixed(3), y: +py.toFixed(3) }
+              : s
+          ),
+        });
+      }
+    } else if (mode && typeof mode === 'object' && 'spreadStopId' in mode) {
+      const distPx = Math.hypot(clientX - mode.centerX, clientY - mode.centerY);
+      const nextSpread = clamp(+(0.15 + ((distPx - 14) / 38) * 2.85).toFixed(2), 0.15, 3);
       onChangeGradient({
         ...gradient,
         stops: gradient.stops.map((s) =>
-          s.id === mode.stopId ? { ...s, x: +nx.toFixed(3), y: +ny.toFixed(3) } : s
+          s.id === mode.spreadStopId ? { ...s, spread: nextSpread } : s
         ),
       });
     }
   };
 
+  const updateStopSpread = (stopId: string, nextSpread: number) => {
+    const clamped = +clamp(nextSpread, 0.15, 3).toFixed(2);
+    onChangeGradient({
+      ...gradient,
+      stops: gradient.stops.map((s) => (s.id === stopId ? { ...s, spread: clamped } : s)),
+    });
+  };
+
+  const selectedStopIdx = Math.max(
+    0,
+    gradient.stops.findIndex((s) => s.id === selectedStopId)
+  );
+  const selectedStop = gradient.stops[selectedStopIdx] ?? gradient.stops[0] ?? null;
+  const selectedStopSpread = clamp(selectedStop?.spread ?? 1, 0.15, 3);
+  const selectedStopCoords = (() => {
+    if (!selectedStop) return null;
+    if (gradient.mode === 'point') {
+      return { x: selectedStop.x, y: selectedStop.y };
+    }
+    if (selectedStopIdx === 0) {
+      return { x: gradient.startX, y: gradient.startY };
+    }
+    if (selectedStopIdx === gradient.stops.length - 1) {
+      return { x: gradient.endX, y: gradient.endY };
+    }
+    return {
+      x: gradient.startX + (gradient.endX - gradient.startX) * selectedStop.offset,
+      y: gradient.startY + (gradient.endY - gradient.startY) * selectedStop.offset,
+    };
+  })();
+  const selectedHaloRadiusPx = Math.round(14 + ((selectedStopSpread - 0.15) / 2.85) * 38);
+
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!draggingMode.current) return;
+      if (
+        pointerDownPosRef.current &&
+        Math.hypot(
+          e.clientX - pointerDownPosRef.current.x,
+          e.clientY - pointerDownPosRef.current.y
+        ) > 5
+      ) {
+        lastStopTapRef.current = { id: '', time: 0 };
+      }
       if (draggingMode.current === 'ring') {
         updateFromWheel(e.clientX, e.clientY);
       } else if (draggingMode.current === 'square') {
@@ -300,6 +378,7 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
     };
     const onUp = () => {
       draggingMode.current = null;
+      pointerDownPosRef.current = null;
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -309,39 +388,135 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
     };
   });
 
-  const handleAddStop = () => {
-    if (gradient.stops.length >= 5) return;
-    const id = `stop_${Date.now().toString(36)}`;
-    const newStop = {
-      id,
-      color: currentHex,
-      offset: 0.5,
-      x: +(0.3 + Math.random() * 0.4).toFixed(2),
-      y: +(0.3 + Math.random() * 0.4).toFixed(2),
-    };
-    onChangeGradient({
-      ...gradient,
-      stops: [...gradient.stops, newStop],
-    });
-    setSelectedStopId(id);
+  const sampleGradientBoxHex = (nx: number, ny: number): string => {
+    const canvas = gradCanvasRef.current;
+    if (!canvas) return currentHex;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return currentHex;
+    const px = clamp(Math.round(nx * (canvas.width - 1)), 0, canvas.width - 1);
+    const py = clamp(Math.round(ny * (canvas.height - 1)), 0, canvas.height - 1);
+    try {
+      const data = ctx.getImageData(px, py, 1, 1).data;
+      if (data[3] > 10) {
+        const toHex = (v: number) => v.toString(16).padStart(2, '0');
+        return `#${toHex(data[0])}${toHex(data[1])}${toHex(data[2])}`;
+      }
+    } catch {
+      // fallback below
+    }
+    return currentHex;
   };
 
-  const handleRemoveStop = () => {
-    if (gradient.stops.length <= 2) return;
-    const filtered = gradient.stops.filter((s) => s.id !== selectedStopId);
-    const nextStops =
-      filtered.length < gradient.stops.length
-        ? filtered
-        : gradient.stops.slice(0, -1);
+  const handleAddStopAt = (nx: number, ny: number, startDragging = false, clientX = 0, clientY = 0) => {
+    if (gradient.stops.length >= 10) return;
+    const id = `stop_${Date.now().toString(36)}_${Math.floor(Math.random() * 1000)}`;
+    const dx = gradient.endX - gradient.startX;
+    const dy = gradient.endY - gradient.startY;
+    const lenSq = dx * dx + dy * dy;
+    const proj =
+      lenSq > 0.0001
+        ? clamp(((nx - gradient.startX) * dx + (ny - gradient.startY) * dy) / lenSq, 0.04, 0.96)
+        : 0.5;
+    const sampledHex = sampleGradientBoxHex(nx, ny);
+    const stopX = gradient.mode === 'point' ? nx : gradient.startX + dx * proj;
+    const stopY = gradient.mode === 'point' ? ny : gradient.startY + dy * proj;
+    const newStop = {
+      id,
+      color: sampledHex,
+      offset: +proj.toFixed(3),
+      x: +stopX.toFixed(3),
+      y: +stopY.toFixed(3),
+    };
+
+    let nextStops: typeof gradient.stops;
+    if (gradient.mode === 'point' || gradient.stops.length < 2) {
+      nextStops = [...gradient.stops, newStop];
+    } else {
+      const first = gradient.stops[0];
+      const last = gradient.stops[gradient.stops.length - 1];
+      const middles = [...gradient.stops.slice(1, -1), newStop].sort(
+        (a, b) => a.offset - b.offset
+      );
+      nextStops = [first, ...middles, last];
+    }
+
     onChangeGradient({
       ...gradient,
       stops: nextStops,
     });
-    setSelectedStopId(nextStops[0].id);
+    setSelectedStopId(id);
+    const hsl = hexToHsl(sampledHex, color.a);
+    if (hsl) onChangeColor(hsl);
+    if (startDragging) {
+      pointerDownPosRef.current = { x: clientX, y: clientY };
+      draggingMode.current = { stopId: id };
+    }
   };
 
-  const wheelSize = 104;
-  const ringRadius = 44;
+  const handleAddStop = () => {
+    const nx = +(0.3 + Math.random() * 0.4).toFixed(2);
+    const ny = +(0.3 + Math.random() * 0.4).toFixed(2);
+    handleAddStopAt(nx, ny, false);
+  };
+
+  const handleRemoveStopById = (stopId: string) => {
+    if (gradient.stops.length <= 2) return;
+    const idx = gradient.stops.findIndex((s) => s.id === stopId);
+    if (idx === -1) return;
+    const remaining = gradient.stops.filter((s) => s.id !== stopId);
+    const normalized = remaining.map((s, i) => {
+      if (gradient.mode !== 'point') {
+        if (i === 0 && idx === 0) return { ...s, offset: 0 };
+        if (i === remaining.length - 1 && idx === gradient.stops.length - 1) {
+          return { ...s, offset: 1 };
+        }
+      }
+      return s;
+    });
+    draggingMode.current = null;
+    onChangeGradient({
+      ...gradient,
+      stops: normalized,
+    });
+    const nextSelected = normalized[Math.min(idx, normalized.length - 1)] ?? normalized[0];
+    if (nextSelected) {
+      setSelectedStopId(nextSelected.id);
+      const hsl = hexToHsl(nextSelected.color, color.a);
+      if (hsl) onChangeColor(hsl);
+    }
+  };
+
+  const handleRemoveStop = () => {
+    if (gradient.stops.length <= 2) return;
+    const targetId = gradient.stops.some((s) => s.id === selectedStopId)
+      ? selectedStopId
+      : gradient.stops[gradient.stops.length - 1].id;
+    handleRemoveStopById(targetId);
+  };
+
+  const handleStopCirclePointerDown = (
+    e: React.PointerEvent,
+    stopId: string,
+    stopColor: string,
+    dragTarget: 'grad-start' | 'grad-end' | { stopId: string }
+  ) => {
+    e.stopPropagation();
+    const now = Date.now();
+    if (lastStopTapRef.current.id === stopId && now - lastStopTapRef.current.time < 340) {
+      lastStopTapRef.current = { id: '', time: 0 };
+      handleRemoveStopById(stopId);
+      return;
+    }
+    lastStopTapRef.current = { id: stopId, time: now };
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    setSelectedStopId(stopId);
+    const hsl = hexToHsl(stopColor, color.a);
+    if (hsl) onChangeColor(hsl);
+    draggingMode.current = dragTarget;
+  };
+
+  const wheelSize = 86;
+  const ringRadius = 36;
   const rad = ((color.h - 90) * Math.PI) / 180;
   const ringDotX = wheelSize / 2 + Math.cos(rad) * ringRadius;
   const ringDotY = wheelSize / 2 + Math.sin(rad) * ringRadius;
@@ -401,7 +576,10 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-1">
+          <div
+            data-preserve-size="true"
+            className="flex flex-wrap gap-0 border border-[var(--studio-border)] rounded-[2px] overflow-hidden w-fit max-w-full"
+          >
             {activeSwatches.slice(0, 20).map((hex, i) => {
               const isSelected = hex.toLowerCase() === currentHex.toLowerCase();
               return (
@@ -427,12 +605,12 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                         ? `Click to delete ${hex}`
                         : `${hex} (Right-click or click × to delete)`
                     }
-                    className={`w-[20px] h-[20px] block rounded-[3px] border transition-transform hover:scale-105 ${
+                    className={`w-[20px] h-[20px] p-0 m-0 block rounded-none border-0 cursor-pointer transition-opacity ${
                       deleteSwatchMode
-                        ? 'border-red-500/80 ring-1 ring-red-500/60'
+                        ? 'ring-2 ring-inset ring-red-500'
                         : isSelected
-                        ? 'border-[var(--studio-accent)] ring-2 ring-[var(--studio-accent)] scale-105'
-                        : 'border-black/15 dark:border-white/15'
+                        ? 'ring-2 ring-inset ring-white shadow-inner z-10 relative'
+                        : 'hover:opacity-90'
                     }`}
                     style={{ backgroundColor: hex }}
                   />
@@ -444,7 +622,7 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                     }}
                     title={`Delete ${hex}`}
                     aria-label={`Delete ${hex}`}
-                    className={`absolute -top-1 -right-1 w-3 h-3 rounded-full bg-red-600 text-white items-center justify-center shadow-sm z-10 ${
+                    className={`absolute top-0 right-0 w-3 h-3 rounded-bl bg-red-600 text-white items-center justify-center shadow-sm z-20 ${
                       deleteSwatchMode ? 'flex' : 'hidden group-hover:flex'
                     }`}
                   >
@@ -455,18 +633,18 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             })}
           </div>
 
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1 mx-auto">
+          <div className="flex items-center justify-between pt-0.5">
+            <div data-preserve-size="true" className="flex items-center gap-[10px] mx-auto">
               {Array.from({ length: totalPages }).map((_, idx) => (
                 <button
                   key={idx}
                   type="button"
                   onClick={() => setPalettePage(idx)}
                   aria-label={`Palette page ${idx + 1}`}
-                  className={`h-1.5 rounded-full transition-all ${
+                  className={`w-[10px] h-[10px] p-0 m-0 rounded-full shrink-0 transition-colors cursor-pointer ${
                     palettePage === idx
-                      ? 'w-3.5 bg-[var(--studio-accent)]'
-                      : 'w-1.5 bg-[var(--studio-border)] hover:opacity-80'
+                      ? 'bg-[var(--studio-accent)]'
+                      : 'bg-[var(--studio-border)] hover:opacity-80'
                   }`}
                 />
               ))}
@@ -486,13 +664,14 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
 
         <div className="h-px bg-[var(--studio-border-subtle)]" />
 
-        {/* 2. Interactive 6-Mode Gradient Studio Box (Directly above Color Wheel!) */}
+        {/* 2 + 3. Side-by-Side Gradient Preview (Left) & Color Wheel + Sliders (Right), with Gradient Bar Below */}
         <section className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-semibold text-[var(--studio-text-muted)]">
-              Gradient Studio · التدرجات
+          {/* Compact Top Action Row for Gradient Tool & Apply */}
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[10.5px] font-semibold text-[var(--studio-text-muted)] truncate">
+              التدرجات · الألوان
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={onActivateGradientTool}
@@ -518,146 +697,449 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             </div>
           </div>
 
-          {/* Interactive Draggable Gradient Preview Square */}
-          <div
-            ref={gradBoxRef}
-            className="relative h-[68px] rounded-md checkerboard-dark border border-[var(--studio-border)] overflow-hidden touch-none"
-          >
-            <canvas
-              ref={gradCanvasRef}
-              width={216}
-              height={68}
-              className="w-full h-full block"
-            />
-
-            {/* Vector Line & Center Red Reference Frame matching mockup */}
-            <svg
-              viewBox="0 0 100 100"
-              preserveAspectRatio="none"
-              className="absolute inset-0 w-full h-full pointer-events-none"
+          {/* Side-by-Side Split: Vertical Gradient Box (Left) + Color Wheel & Sliders (Right) */}
+          <div dir="ltr" className="flex items-stretch gap-2 min-w-0">
+            {/* Left Column: Tall Interactive Gradient Canvas (Click anywhere to add circle, double-click circle to delete) */}
+            <div
+              ref={gradBoxRef}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                const rect = gradBoxRef.current?.getBoundingClientRect();
+                if (!rect) return;
+                const nx = clamp((e.clientX - rect.left) / rect.width, 0.04, 0.96);
+                const ny = clamp((e.clientY - rect.top) / rect.height, 0.04, 0.96);
+                handleAddStopAt(nx, ny, true, e.clientX, e.clientY);
+              }}
+              title="اضغط في أي مكان لإضافة دائرة لون · اضغط مرتين على أي دائرة لحذفها"
+              className="relative w-[42%] shrink-0 min-h-[164px] rounded-xl checkerboard-dark border border-[var(--studio-border)] overflow-hidden touch-none cursor-crosshair"
             >
-              <line
-                x1={gradient.startX * 100}
-                y1={gradient.startY * 100}
-                x2={gradient.endX * 100}
-                y2={gradient.endY * 100}
-                stroke="rgba(255,255,255,0.7)"
-                strokeWidth="0.9"
-                strokeDasharray="2.5 2.5"
+              <canvas
+                ref={gradCanvasRef}
+                width={140}
+                height={210}
+                className="w-full h-full block pointer-events-none"
               />
-              <rect
-                x="34"
-                y="24"
-                width="32"
-                height="52"
-                rx="4"
-                fill="none"
-                stroke="rgba(244, 63, 94, 0.8)"
-                strokeWidth="1"
-              />
-            </svg>
 
-            {/* Draggable Start / End / Multi-Point Stops */}
-            {gradient.mode === 'point' ? (
-              gradient.stops.map((stop) => (
-                <button
-                  key={stop.id}
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    setSelectedStopId(stop.id);
-                    const hsl = hexToHsl(stop.color, color.a);
-                    if (hsl) onChangeColor(hsl);
-                    draggingMode.current = { stopId: stop.id };
-                  }}
-                  title="Drag point color node"
-                  className={`absolute w-4 h-4 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
-                    selectedStopId === stop.id ? 'border-white scale-110 ring-2 ring-[#38bdf8]' : 'border-white/80'
-                  }`}
-                  style={{
-                    left: `${stop.x * 100}%`,
-                    top: `${stop.y * 100}%`,
-                    backgroundColor: stop.color,
-                  }}
+              {/* Subtle Vector Line */}
+              <svg
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+              >
+                <line
+                  x1={gradient.startX * 100}
+                  y1={gradient.startY * 100}
+                  x2={gradient.endX * 100}
+                  y2={gradient.endY * 100}
+                  stroke="rgba(255,255,255,0.45)"
+                  strokeWidth="0.9"
+                  strokeDasharray="2.5 2.5"
                 />
-              ))
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    const first = gradient.stops[0];
-                    if (first) {
-                      setSelectedStopId(first.id);
-                      const hsl = hexToHsl(first.color, color.a);
-                      if (hsl) onChangeColor(hsl);
-                    }
-                    draggingMode.current = 'grad-start';
-                  }}
-                  title="Drag gradient start point"
-                  className={`absolute w-4 h-4 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
-                    selectedStopId === gradient.stops[0]?.id
-                      ? 'border-white ring-2 ring-[#38bdf8]'
-                      : 'border-white/85'
-                  }`}
-                  style={{
-                    left: `${gradient.startX * 100}%`,
-                    top: `${gradient.startY * 100}%`,
-                    backgroundColor: gradient.stops[0]?.color ?? '#1b6d96',
-                  }}
-                />
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    const last = gradient.stops[gradient.stops.length - 1];
-                    if (last) {
-                      setSelectedStopId(last.id);
-                      const hsl = hexToHsl(last.color, color.a);
-                      if (hsl) onChangeColor(hsl);
-                    }
-                    draggingMode.current = 'grad-end';
-                  }}
-                  title="Drag gradient end point"
-                  className={`absolute w-4 h-4 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
-                    selectedStopId === gradient.stops[gradient.stops.length - 1]?.id
-                      ? 'border-white ring-2 ring-[#f472b6]'
-                      : 'border-white/85'
-                  }`}
-                  style={{
-                    left: `${gradient.endX * 100}%`,
-                    top: `${gradient.endY * 100}%`,
-                    backgroundColor:
-                      gradient.stops[gradient.stops.length - 1]?.color ?? '#f43f5e',
-                  }}
-                />
-              </>
-            )}
+              </svg>
 
-            {/* + / - Stop Controls inside Preview Top-Right */}
-            <div className="absolute top-1.5 right-1.5 flex flex-col gap-1">
-              <button
-                type="button"
-                onClick={handleAddStop}
-                title="Add gradient color stop"
-                className="w-5 h-5 rounded-full bg-black/65 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={handleRemoveStop}
-                title="Remove selected gradient color stop"
-                className="w-5 h-5 rounded-full bg-black/65 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
+              {/* Draggable Start / Middle / End / Multi-Point Stops + Active Point Glow Halo Ring */}
+              <div data-preserve-size="true" className="absolute inset-0 pointer-events-none">
+                {/* Visual Glow Spread Ring + Rim Drag Handle around the Selected Point */}
+                {selectedStop && selectedStopCoords && (
+                  <div
+                    className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{
+                      left: `${selectedStopCoords.x * 100}%`,
+                      top: `${selectedStopCoords.y * 100}%`,
+                      width: `${selectedHaloRadiusPx * 2}px`,
+                      height: `${selectedHaloRadiusPx * 2}px`,
+                    }}
+                  >
+                    <div className="w-full h-full rounded-full border border-dashed border-white/85 shadow-[0_0_6px_rgba(0,0,0,0.45)]" />
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        const boxRect = gradBoxRef.current?.getBoundingClientRect();
+                        if (!boxRect) return;
+                        const centerX = boxRect.left + selectedStopCoords.x * boxRect.width;
+                        const centerY = boxRect.top + selectedStopCoords.y * boxRect.height;
+                        draggingMode.current = {
+                          spreadStopId: selectedStop.id,
+                          centerX,
+                          centerY,
+                        };
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      title="اسحب لتكبير أو تصغير حجم إشعاع النقطة"
+                      aria-label="تكبير وتصغير إشعاع النقطة"
+                      className="pointer-events-auto absolute w-[10px] h-[10px] p-0 m-0 rounded-full bg-white border-[1.5px] border-[#0f172a] shadow cursor-nwse-resize hover:scale-125 transition-transform"
+                      style={{
+                        left: `${Math.round(selectedHaloRadiusPx + selectedHaloRadiusPx * 0.707 - 5)}px`,
+                        top: `${Math.round(selectedHaloRadiusPx + selectedHaloRadiusPx * 0.707 - 5)}px`,
+                      }}
+                    />
+                  </div>
+                )}
+
+                {gradient.mode === 'point' ? (
+                  gradient.stops.map((stop) => (
+                    <button
+                      key={stop.id}
+                      type="button"
+                      onPointerDown={(e) =>
+                        handleStopCirclePointerDown(e, stop.id, stop.color, { stopId: stop.id })
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveStopById(stop.id);
+                      }}
+                      onWheel={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+                        updateStopSpread(stop.id, (stop.spread ?? 1) + delta);
+                      }}
+                      title="اسحب للتحريك · اضغط مرتين للحذف · عجلة الفأرة لتكبير/تصغير الإشعاع"
+                      className={`pointer-events-auto absolute w-[18px] h-[18px] p-0 m-0 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
+                        selectedStopId === stop.id
+                          ? 'border-white scale-110 ring-2 ring-[#38bdf8]'
+                          : 'border-white/90'
+                      }`}
+                      style={{
+                        left: `${stop.x * 100}%`,
+                        top: `${stop.y * 100}%`,
+                        backgroundColor: stop.color,
+                      }}
+                    />
+                  ))
+                ) : (
+                  <>
+                    {/* Intermediate Color Stops along the gradient vector */}
+                    {gradient.stops.slice(1, -1).map((stop) => {
+                      const px =
+                        gradient.startX + (gradient.endX - gradient.startX) * stop.offset;
+                      const py =
+                        gradient.startY + (gradient.endY - gradient.startY) * stop.offset;
+                      return (
+                        <button
+                          key={stop.id}
+                          type="button"
+                          onPointerDown={(e) =>
+                            handleStopCirclePointerDown(e, stop.id, stop.color, { stopId: stop.id })
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveStopById(stop.id);
+                          }}
+                          title="اسحب على خط التدرج · اضغط مرتين للحذف"
+                          className={`pointer-events-auto absolute w-[16px] h-[16px] p-0 m-0 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
+                            selectedStopId === stop.id
+                              ? 'border-white scale-110 ring-2 ring-[#38bdf8] z-10'
+                              : 'border-white/90'
+                          }`}
+                          style={{
+                            left: `${px * 100}%`,
+                            top: `${py * 100}%`,
+                            backgroundColor: stop.color,
+                          }}
+                        />
+                      );
+                    })}
+                    {/* Start Stop */}
+                    {gradient.stops[0] && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) =>
+                          handleStopCirclePointerDown(
+                            e,
+                            gradient.stops[0].id,
+                            gradient.stops[0].color,
+                            'grad-start'
+                          )
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (gradient.stops[0]) handleRemoveStopById(gradient.stops[0].id);
+                        }}
+                        title="نقطة البداية · اسحب للتحريك · اضغط مرتين للحذف"
+                        className={`pointer-events-auto absolute w-[18px] h-[18px] p-0 m-0 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
+                          selectedStopId === gradient.stops[0]?.id
+                            ? 'border-white ring-2 ring-[#38bdf8]'
+                            : 'border-white/90'
+                        }`}
+                        style={{
+                          left: `${gradient.startX * 100}%`,
+                          top: `${gradient.startY * 100}%`,
+                          backgroundColor: gradient.stops[0]?.color ?? '#1b6d96',
+                        }}
+                      />
+                    )}
+                    {/* End Stop */}
+                    {gradient.stops.length > 1 && (
+                      <button
+                        type="button"
+                        onPointerDown={(e) => {
+                          const last = gradient.stops[gradient.stops.length - 1];
+                          if (last) {
+                            handleStopCirclePointerDown(e, last.id, last.color, 'grad-end');
+                          }
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          const last = gradient.stops[gradient.stops.length - 1];
+                          if (last) handleRemoveStopById(last.id);
+                        }}
+                        title="نقطة النهاية · اسحب للتحريك · اضغط مرتين للحذف"
+                        className={`pointer-events-auto absolute w-[18px] h-[18px] p-0 m-0 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 cursor-grab shadow-md ${
+                          selectedStopId === gradient.stops[gradient.stops.length - 1]?.id
+                            ? 'border-white ring-2 ring-[#f472b6]'
+                            : 'border-white/90'
+                        }`}
+                        style={{
+                          left: `${gradient.endX * 100}%`,
+                          top: `${gradient.endY * 100}%`,
+                          backgroundColor:
+                            gradient.stops[gradient.stops.length - 1]?.color ?? '#f43f5e',
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+
+                {/* + / - Stop Controls inside Preview Top-Right */}
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto absolute top-1.5 right-1.5 flex flex-col gap-1"
+                >
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleAddStop();
+                    }}
+                    title="Add gradient color stop"
+                    className="w-[16px] h-[16px] p-0 m-0 rounded-full bg-black/55 hover:bg-black/80 border border-white/30 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveStop();
+                    }}
+                    title="Remove selected gradient color stop"
+                    className="w-[16px] h-[16px] p-0 m-0 rounded-full bg-black/55 hover:bg-black/80 border border-white/30 text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <Minus className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Hex Bar + Color Wheel + H/S/L/A Sliders */}
+            <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+              <div className="flex items-center gap-1 min-w-0">
+                <div
+                  className="w-3.5 h-3.5 rounded-[3px] border border-[var(--studio-border)] shrink-0"
+                  style={{ backgroundColor: currentHex }}
+                />
+                <input
+                  type="text"
+                  value={hexDraft}
+                  onChange={(e) => {
+                    setHexDraft(e.target.value);
+                    if (/^#?[0-9a-fA-F]{6}$/.test(e.target.value.trim())) {
+                      handleSelectHex(e.target.value.trim());
+                    }
+                  }}
+                  aria-label="Hex color"
+                  className="flex-1 min-w-0 bg-[var(--studio-input)] border border-[var(--studio-border)] rounded px-1 py-0.5 font-mono text-[10px] text-[var(--studio-text)] focus:outline-none focus:border-[var(--studio-accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setColorMode((m) => (m === 'HSL' ? 'RGB' : 'HSL'))}
+                  className="px-1 py-0.5 rounded bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[9.5px] font-mono text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] shrink-0"
+                >
+                  {colorMode}
+                </button>
+                {onActivateEyedropper && (
+                  <button
+                    type="button"
+                    onClick={onActivateEyedropper}
+                    title="قطارة سحب اللون من أي صورة داخل العمل (I)"
+                    aria-label="Eyedropper"
+                    className={`p-0.5 rounded border transition-colors shrink-0 cursor-pointer ${
+                      isEyedropperActive
+                        ? 'bg-[#0084ff] border-[#0084ff] text-white'
+                        : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+                    }`}
+                  >
+                    <Pipette className="w-3 h-3" />
+                  </button>
+                )}
+                {onActivateFillTool && (
+                  <button
+                    type="button"
+                    onClick={onActivateFillTool}
+                    title="أداة التعبئة — تعبئة كل المحدد أو حسب اللون (G)"
+                    aria-label="Fill Tool"
+                    className={`p-0.5 rounded border transition-colors shrink-0 cursor-pointer ${
+                      isFillToolActive
+                        ? 'bg-[#0084ff] border-[#0084ff] text-white'
+                        : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+                    }`}
+                  >
+                    <PaintBucket className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex justify-center py-0.5">
+                <div
+                  ref={wheelRef}
+                  onPointerDown={(e) => {
+                    if (squareRef.current && squareRef.current.contains(e.target as Node)) return;
+                    draggingMode.current = 'ring';
+                    updateFromWheel(e.clientX, e.clientY);
+                  }}
+                  className="relative rounded-full cursor-crosshair flex items-center justify-center touch-none shrink-0"
+                  style={{
+                    width: `${wheelSize}px`,
+                    height: `${wheelSize}px`,
+                    background:
+                      'conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)',
+                  }}
+                >
+                  <div className="w-[60px] h-[60px] rounded-full bg-[var(--studio-panel)] flex items-center justify-center">
+                    <div
+                      ref={squareRef}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        draggingMode.current = 'square';
+                        updateFromSquare(e.clientX, e.clientY);
+                      }}
+                      className="relative w-[40px] h-[40px] rounded-[2px] border border-black/20 dark:border-white/20 overflow-hidden cursor-crosshair touch-none"
+                      style={{
+                        backgroundColor: `hsl(${color.h}, 100%, 50%)`,
+                        backgroundImage:
+                          'linear-gradient(to right, #808080, transparent), linear-gradient(to bottom, #ffffff 0%, transparent 50%, #000000 100%)',
+                      }}
+                    >
+                      <div
+                        className="w-2 h-2 rounded-full border-2 border-white shadow-[0_0_2px_rgba(0,0,0,0.9)] pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                        style={{
+                          left: `${color.s}%`,
+                          top: `${100 - color.l}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className="w-2.5 h-2.5 rounded-full border-2 border-white shadow-md pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                    style={{
+                      left: `${ringDotX}px`,
+                      top: `${ringDotY}px`,
+                      backgroundColor: `hsl(${color.h}, 100%, 50%)`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                {colorMode === 'HSL' ? (
+                  <>
+                    <ChannelRow
+                      label="H"
+                      value={color.h}
+                      min={0}
+                      max={360}
+                      gradient="linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)"
+                      onChange={(v) => applyColorChange({ ...color, h: v })}
+                    />
+                    <ChannelRow
+                      label="S"
+                      value={color.s}
+                      min={0}
+                      max={100}
+                      gradient={`linear-gradient(to right, hsl(${color.h},0%,${color.l}%), hsl(${color.h},100%,${color.l}%))`}
+                      onChange={(v) => applyColorChange({ ...color, s: v })}
+                    />
+                    <ChannelRow
+                      label="L"
+                      value={color.l}
+                      min={0}
+                      max={100}
+                      gradient={`linear-gradient(to right, #000, hsl(${color.h},${color.s}%,50%), #fff)`}
+                      onChange={(v) => applyColorChange({ ...color, l: v })}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <ChannelRow
+                      label="R"
+                      value={r}
+                      min={0}
+                      max={255}
+                      gradient={`linear-gradient(to right, rgb(0,${g},${b}), rgb(255,${g},${b}))`}
+                      onChange={(v) => {
+                        const parsed = hexToHsl(
+                          `#${v.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`,
+                          color.a
+                        );
+                        if (parsed) applyColorChange(parsed);
+                      }}
+                    />
+                    <ChannelRow
+                      label="G"
+                      value={g}
+                      min={0}
+                      max={255}
+                      gradient={`linear-gradient(to right, rgb(${r},0,${b}), rgb(${r},255,${b}))`}
+                      onChange={(v) => {
+                        const parsed = hexToHsl(
+                          `#${r.toString(16).padStart(2, '0')}${v.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`,
+                          color.a
+                        );
+                        if (parsed) applyColorChange(parsed);
+                      }}
+                    />
+                    <ChannelRow
+                      label="B"
+                      value={b}
+                      min={0}
+                      max={255}
+                      gradient={`linear-gradient(to right, rgb(${r},${g},0), rgb(${r},${g},255))`}
+                      onChange={(v) => {
+                        const parsed = hexToHsl(
+                          `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${v.toString(16).padStart(2, '0')}`,
+                          color.a
+                        );
+                        if (parsed) applyColorChange(parsed);
+                      }}
+                    />
+                  </>
+                )}
+                <ChannelRow
+                  label="A"
+                  value={color.a}
+                  min={0}
+                  max={100}
+                  gradient={`linear-gradient(to right, transparent, ${currentHex})`}
+                  checkerboard
+                  onChange={(v) => {
+                    applyColorChange({ ...color, a: v });
+                    onChangeBrush({ opacity: Math.max(1, v) });
+                    onChangeGradient({ ...gradient, opacity: Math.max(1, v) });
+                  }}
+                />
+              </div>
             </div>
           </div>
 
-          {/* Gradient Stop Chips (click to select stop & edit via color wheel) */}
-          <div className="flex items-center gap-1.5">
+          {/* Full-Width Gradient Spread Slider + Stop Circles directly below both panels */}
+          <div dir="ltr" className="flex items-center gap-1.5 pt-0.5">
             <Sun className="w-3.5 h-3.5 text-[var(--studio-text-muted)] shrink-0" />
             <input
               type="range"
@@ -670,7 +1152,7 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
               title="Gradient Spread / Point Density"
               className="studio-slider flex-1"
             />
-            <div className="flex items-center gap-1 shrink-0">
+            <div data-preserve-size="true" className="flex items-center gap-1.5 shrink-0">
               {gradient.stops.map((st, i) => (
                 <button
                   key={st.id}
@@ -680,10 +1162,11 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                     const hsl = hexToHsl(st.color, color.a);
                     if (hsl) onChangeColor(hsl);
                   }}
-                  title={`Stop ${i + 1}: ${st.color}`}
-                  className={`w-4 h-4 rounded-full border ${
+                  onDoubleClick={() => handleRemoveStopById(st.id)}
+                  title={`Stop ${i + 1}: ${st.color} (اضغط مرتين للحذف)`}
+                  className={`w-[16px] h-[16px] p-0 m-0 rounded-full border cursor-pointer transition-transform ${
                     selectedStopId === st.id
-                      ? 'border-[var(--studio-accent)] ring-2 ring-[var(--studio-accent)]'
+                      ? 'border-[var(--studio-accent)] ring-2 ring-[var(--studio-accent)] scale-105'
                       : 'border-[var(--studio-border)]'
                   }`}
                   style={{ backgroundColor: st.color }}
@@ -692,8 +1175,66 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             </div>
           </div>
 
-          {/* Single Horizontal Row: 6 Icon-Only Gradient Modes side-by-side */}
-          <div className="grid grid-cols-6 gap-1">
+          {/* Per-Point Glow / Spread Size Control (تكبير وتصغير إشعاع النقطة المحددة) */}
+          {selectedStop && (
+            <div dir="rtl" className="flex items-center gap-1 text-[9.5px]">
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-[var(--studio-border)] shrink-0"
+                style={{ backgroundColor: selectedStop.color }}
+              />
+              <span className="text-[var(--studio-text-muted)] font-semibold whitespace-nowrap shrink-0">
+                إشعاع النقطة
+              </span>
+              <button
+                type="button"
+                onClick={() => updateStopSpread(selectedStop.id, selectedStopSpread - 0.2)}
+                title="تصغير إشعاع النقطة"
+                className="w-4 h-4 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] text-[var(--studio-text)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Minus className="w-2.5 h-2.5" />
+              </button>
+              <input
+                type="range"
+                dir="ltr"
+                min={15}
+                max={300}
+                step={5}
+                value={Math.round(selectedStopSpread * 100)}
+                onChange={(e) =>
+                  updateStopSpread(selectedStop.id, Number(e.target.value) / 100)
+                }
+                title="تكبير وتصغير حجم إشعاع النقطة المحددة"
+                className="studio-slider flex-1"
+              />
+              <button
+                type="button"
+                onClick={() => updateStopSpread(selectedStop.id, selectedStopSpread + 0.2)}
+                title="تكبير إشعاع النقطة"
+                className="w-4 h-4 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] text-[var(--studio-text)] flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <Plus className="w-2.5 h-2.5" />
+              </button>
+              <input
+                type="number"
+                dir="ltr"
+                min={15}
+                max={300}
+                value={Math.round(selectedStopSpread * 100)}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v)) {
+                    updateStopSpread(selectedStop.id, clamp(v, 15, 300) / 100);
+                  }
+                }}
+                aria-label="حجم إشعاع النقطة"
+                className="w-9 text-center font-mono text-[9.5px] bg-[var(--studio-input)] border border-[var(--studio-border)] rounded px-0.5 text-[var(--studio-text)] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              />
+            </div>
+          )}
+
+          {/* Full-Width Row: 6 Icon-Only Gradient Modes side-by-side */}
+          <div dir="ltr" className="grid grid-cols-6 gap-1">
             {GRADIENT_MODES.map((gm) => {
               const active = gradient.mode === gm.id;
               return (
@@ -703,7 +1244,7 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                   onClick={() => onChangeGradient({ ...gradient, mode: gm.id })}
                   title={`${gm.arLabel} (${gm.enLabel})`}
                   aria-label={`${gm.arLabel} (${gm.enLabel})`}
-                  className={`h-7 rounded border flex items-center justify-center transition-colors ${
+                  className={`h-6 rounded border flex items-center justify-center transition-colors ${
                     active
                       ? 'bg-[var(--studio-accent-soft)] border-[var(--studio-accent)] text-[var(--studio-accent-text)]'
                       : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
@@ -713,208 +1254,6 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                 </button>
               );
             })}
-          </div>
-        </section>
-
-        <div className="h-px bg-[var(--studio-border-subtle)]" />
-
-        {/* 3. Interactive HSL Color Wheel & Sliders */}
-        <section className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <div
-              className="w-5 h-5 rounded border border-[var(--studio-border)] shrink-0"
-              style={{ backgroundColor: currentHex }}
-            />
-            <input
-              type="text"
-              value={hexDraft}
-              onChange={(e) => {
-                setHexDraft(e.target.value);
-                if (/^#?[0-9a-fA-F]{6}$/.test(e.target.value.trim())) {
-                  handleSelectHex(e.target.value.trim());
-                }
-              }}
-              aria-label="Hex color"
-              className="w-full bg-[var(--studio-input)] border border-[var(--studio-border)] rounded px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--studio-text)] focus:outline-none focus:border-[var(--studio-accent)]"
-            />
-            <button
-              type="button"
-              onClick={() => setColorMode((m) => (m === 'HSL' ? 'RGB' : 'HSL'))}
-              className="px-1.5 py-0.5 rounded bg-[var(--studio-surface)] border border-[var(--studio-border)] text-[10px] font-mono text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] shrink-0"
-            >
-              {colorMode}
-            </button>
-            {onActivateEyedropper && (
-              <button
-                type="button"
-                onClick={onActivateEyedropper}
-                title="قطارة سحب اللون من أي صورة داخل العمل (I)"
-                aria-label="Eyedropper"
-                className={`p-1 rounded border transition-colors shrink-0 cursor-pointer ${
-                  isEyedropperActive
-                    ? 'bg-[#0084ff] border-[#0084ff] text-white'
-                    : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
-                }`}
-              >
-                <Pipette className="w-3.5 h-3.5" />
-              </button>
-            )}
-            {onActivateFillTool && (
-              <button
-                type="button"
-                onClick={onActivateFillTool}
-                title="أداة التعبئة — تعبئة كل المحدد أو حسب اللون (G)"
-                aria-label="Fill Tool"
-                className={`p-1 rounded border transition-colors shrink-0 cursor-pointer ${
-                  isFillToolActive
-                    ? 'bg-[#0084ff] border-[#0084ff] text-white'
-                    : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
-                }`}
-              >
-                <PaintBucket className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="flex justify-center">
-            <div
-              ref={wheelRef}
-              onPointerDown={(e) => {
-                if (squareRef.current && squareRef.current.contains(e.target as Node)) return;
-                draggingMode.current = 'ring';
-                updateFromWheel(e.clientX, e.clientY);
-              }}
-              className="relative rounded-full cursor-crosshair flex items-center justify-center touch-none"
-              style={{
-                width: `${wheelSize}px`,
-                height: `${wheelSize}px`,
-                background:
-                  'conic-gradient(#ff0000, #ffff00, #00ff00, #00ffff, #0000ff, #ff00ff, #ff0000)',
-              }}
-            >
-              <div className="w-[74px] h-[74px] rounded-full bg-[var(--studio-panel)] flex items-center justify-center">
-                <div
-                  ref={squareRef}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    draggingMode.current = 'square';
-                    updateFromSquare(e.clientX, e.clientY);
-                  }}
-                  className="relative w-[50px] h-[50px] rounded-[2px] border border-black/20 dark:border-white/20 overflow-hidden cursor-crosshair touch-none"
-                  style={{
-                    backgroundColor: `hsl(${color.h}, 100%, 50%)`,
-                    backgroundImage:
-                      'linear-gradient(to right, #808080, transparent), linear-gradient(to bottom, #ffffff 0%, transparent 50%, #000000 100%)',
-                  }}
-                >
-                  <div
-                    className="w-2 h-2 rounded-full border-2 border-white shadow-[0_0_2px_rgba(0,0,0,0.9)] pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-                    style={{
-                      left: `${color.s}%`,
-                      top: `${100 - color.l}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div
-                className="w-3 h-3 rounded-full border-2 border-white shadow-md pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-                style={{
-                  left: `${ringDotX}px`,
-                  top: `${ringDotY}px`,
-                  backgroundColor: `hsl(${color.h}, 100%, 50%)`,
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            {colorMode === 'HSL' ? (
-              <>
-                <ChannelRow
-                  label="H"
-                  value={color.h}
-                  min={0}
-                  max={360}
-                  gradient="linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00)"
-                  onChange={(v) => applyColorChange({ ...color, h: v })}
-                />
-                <ChannelRow
-                  label="S"
-                  value={color.s}
-                  min={0}
-                  max={100}
-                  gradient={`linear-gradient(to right, hsl(${color.h},0%,${color.l}%), hsl(${color.h},100%,${color.l}%))`}
-                  onChange={(v) => applyColorChange({ ...color, s: v })}
-                />
-                <ChannelRow
-                  label="L"
-                  value={color.l}
-                  min={0}
-                  max={100}
-                  gradient={`linear-gradient(to right, #000, hsl(${color.h},${color.s}%,50%), #fff)`}
-                  onChange={(v) => applyColorChange({ ...color, l: v })}
-                />
-              </>
-            ) : (
-              <>
-                <ChannelRow
-                  label="R"
-                  value={r}
-                  min={0}
-                  max={255}
-                  gradient={`linear-gradient(to right, rgb(0,${g},${b}), rgb(255,${g},${b}))`}
-                  onChange={(v) => {
-                    const parsed = hexToHsl(
-                      `#${v.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`,
-                      color.a
-                    );
-                    if (parsed) applyColorChange(parsed);
-                  }}
-                />
-                <ChannelRow
-                  label="G"
-                  value={g}
-                  min={0}
-                  max={255}
-                  gradient={`linear-gradient(to right, rgb(${r},0,${b}), rgb(${r},255,${b}))`}
-                  onChange={(v) => {
-                    const parsed = hexToHsl(
-                      `#${r.toString(16).padStart(2, '0')}${v.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`,
-                      color.a
-                    );
-                    if (parsed) applyColorChange(parsed);
-                  }}
-                />
-                <ChannelRow
-                  label="B"
-                  value={b}
-                  min={0}
-                  max={255}
-                  gradient={`linear-gradient(to right, rgb(${r},${g},0), rgb(${r},${g},255))`}
-                  onChange={(v) => {
-                    const parsed = hexToHsl(
-                      `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${v.toString(16).padStart(2, '0')}`,
-                      color.a
-                    );
-                    if (parsed) applyColorChange(parsed);
-                  }}
-                />
-              </>
-            )}
-            <ChannelRow
-              label="A"
-              value={color.a}
-              min={0}
-              max={100}
-              gradient={`linear-gradient(to right, transparent, ${currentHex})`}
-              checkerboard
-              onChange={(v) => {
-                applyColorChange({ ...color, a: v });
-                onChangeBrush({ opacity: Math.max(1, v) });
-                onChangeGradient({ ...gradient, opacity: Math.max(1, v) });
-              }}
-            />
           </div>
         </section>
       </div>
@@ -940,46 +1279,75 @@ const ChannelRow: React.FC<ChannelRowProps> = ({
   gradient,
   checkerboard,
   onChange,
-}) => (
-  <div className="flex items-center gap-1 text-[10.5px]">
-    <span className="w-3 font-mono text-[var(--studio-text-muted)] shrink-0">{label}</span>
-    <button
-      type="button"
-      onClick={() => onChange(clamp(value - 1, min, max))}
-      className="w-4 h-4 rounded bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] text-[var(--studio-text)] flex items-center justify-center shrink-0"
-    >
-      -
-    </button>
-    <button
-      type="button"
-      onClick={() => onChange(clamp(value + 1, min, max))}
-      className="w-4 h-4 rounded bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] text-[var(--studio-text)] flex items-center justify-center shrink-0"
-    >
-      +
-    </button>
-    <span className="w-6 text-right font-mono text-[10px] text-[var(--studio-text)] tabular-nums shrink-0">
-      {value}
-    </span>
-    <div
-      className={`relative flex-1 h-3.5 rounded-[3px] border border-[var(--studio-border)] overflow-hidden ${
-        checkerboard ? 'checkerboard-sm' : ''
-      }`}
-    >
-      <div className="absolute inset-0" style={{ background: gradient }} />
+}) => {
+  const [draft, setDraft] = useState<string>(String(value));
+
+  useEffect(() => {
+    setDraft(String(value));
+  }, [value]);
+
+  const commit = (raw = draft) => {
+    const parsed = Math.round(Number(raw));
+    if (Number.isFinite(parsed)) {
+      const next = clamp(parsed, min, max);
+      setDraft(String(next));
+      if (next !== value) onChange(next);
+    } else {
+      setDraft(String(value));
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1 text-[10px]">
       <input
-        type="range"
+        type="number"
         min={min}
         max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        value={draft}
+        title={label}
+        aria-label={label}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const parsed = Math.round(Number(e.target.value));
+          if (e.target.value !== '' && Number.isFinite(parsed)) {
+            onChange(clamp(parsed, min, max));
+          }
+        }}
+        onBlur={() => commit()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            commit();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            setDraft(String(value));
+            e.currentTarget.blur();
+          }
+        }}
+        className="w-7 text-right font-mono text-[10px] text-[var(--studio-text)] tabular-nums shrink-0 bg-transparent hover:bg-[var(--studio-surface)] focus:bg-[var(--studio-input)] border border-transparent hover:border-[var(--studio-border)] focus:border-[var(--studio-accent)] rounded px-0.5 focus:outline-none cursor-text [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
       />
       <div
-        className="w-1.5 h-full bg-white border border-black/70 pointer-events-none absolute top-0 -translate-x-1/2"
-        style={{ left: `${((value - min) / (max - min)) * 100}%` }}
-      />
+        title={label}
+        className={`relative flex-1 h-3 rounded-[3px] border border-[var(--studio-border)] overflow-hidden ${
+          checkerboard ? 'checkerboard-sm' : ''
+        }`}
+      >
+        <div className="absolute inset-0" style={{ background: gradient }} />
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+        />
+        <div
+          className="w-1.5 h-full bg-white border border-black/70 pointer-events-none absolute top-0 -translate-x-1/2"
+          style={{ left: `${((value - min) / (max - min)) * 100}%` }}
+        />
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 void (0 as unknown as BrushSettings);

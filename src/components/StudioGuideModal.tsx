@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type GuideModalTab = 'tools' | 'blur-windows';
+export type GuideModalTab = 'vector' | 'blur-windows' | 'tools' | 'gestures' | 'materials3d';
 
 interface StudioGuideModalProps {
   open: boolean;
@@ -460,66 +460,24 @@ export const StudioGuideModal: React.FC<StudioGuideModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
+      data-preserve-size="true"
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5 text-[12px] leading-[18px]"
     >
       <div
         dir="rtl"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl max-h-[86vh] bg-[var(--studio-panel)] border border-[var(--studio-border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-[var(--studio-text)]"
+        className="w-full max-w-4xl max-h-[86vh] bg-[var(--studio-panel)] border border-[var(--studio-border)] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-[var(--studio-text)]"
       >
         {/* Modal Header */}
-        <div className="px-5 py-3 bg-[var(--studio-topbar)] border-b border-[var(--studio-border)] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-[#1F1F1F] border border-[#c8a96a]/60 text-[#f5e1b5] flex items-center justify-center shrink-0">
-              <CircleAlert className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
+        <div className="px-4 py-3 bg-[var(--studio-topbar)] border-b border-[var(--studio-border)] flex flex-col gap-2.5 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="px-2.5 py-1 rounded-full bg-[var(--studio-accent)] text-white font-bold text-xs shrink-0">
+                ! ()
+              </div>
               <h2 className="text-sm font-bold leading-tight truncate">
-                {activeTab === 'blur-windows'
-                  ? isAr
-                    ? 'كيف تصمم خلفية وفوقها نوافذ بلر داخل التطبيق'
-                    : 'How to Build Blurred Backdrop + Frosted Glass Windows'
-                  : isAr
-                  ? 'دليل الأدوات الدائرية ولوحة المفاتيح والاختصارات'
-                  : 'Circular Tools & Keyboard Shortcuts Guide'}
+                {isAr ? 'مركز التعليمات حسب الاختصاص' : 'Instructions Center by Specialty'}
               </h2>
-              <p className="text-[11px] text-[var(--studio-text-muted)] leading-tight mt-0.5 truncate">
-                {activeTab === 'blur-windows'
-                  ? isAr
-                    ? 'الخطوات العملية وترتيب الطبقات مع صفحة مثال تفاعلي جاهز للتعديل'
-                    : 'Exact layer stack and live editable steps inside Lama Studio'
-                  : isAr
-                  ? 'أسماء ووظائف أدوات الدائرتين العائمتين مع شرح كامل للكيبورد المدمج'
-                  : 'Names & functions of both floating radial wheels plus the keyboard deck & shortcuts'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Segmented Guide Tabs */}
-            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--studio-panel-alt)] border border-[var(--studio-border)]">
-              <button
-                type="button"
-                onClick={() => setActiveTab('blur-windows')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                  activeTab === 'blur-windows'
-                    ? 'bg-[#c8a96a] text-[#141518]'
-                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
-                }`}
-              >
-                {isAr ? 'كيف تسوي نوافذ بلر' : 'Blur Windows Guide'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('tools')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                  activeTab === 'tools'
-                    ? 'bg-[#c8a96a] text-[#141518]'
-                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
-                }`}
-              >
-                {isAr ? 'الأدوات والاختصارات' : 'Tools & Keys'}
-              </button>
             </div>
 
             <button
@@ -531,12 +489,95 @@ export const StudioGuideModal: React.FC<StudioGuideModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           </div>
+
+          {/* 5 Specialty Category Tabs */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar p-0.5 rounded-lg bg-[var(--studio-panel-alt)] border border-[var(--studio-border)]">
+            {(
+              [
+                { id: 'vector', label: 'الفيكتور و SVG' },
+                { id: 'blur-windows', label: 'المؤثرات والضبابية والماسك' },
+                { id: 'tools', label: 'معالجة الصورة والدوائر' },
+                { id: 'gestures', label: 'الإيماءات والكيبورد' },
+                { id: 'materials3d', label: 'الثريدي والخامات والواجهة' },
+              ] as { id: GuideModalTab; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'bg-[var(--studio-accent)] text-white'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Modal Body */}
-        <div className="flex-1 overflow-y-auto studio-scrollbar p-4 sm:p-5 flex flex-col gap-5">
-          {activeTab === 'blur-windows' ? (
+        <div className="flex-1 overflow-y-auto studio-scrollbar p-4 sm:p-5 flex flex-col gap-4">
+          {activeTab === 'vector' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                {
+                  title: 'قلم الرسم بالفيكتور ووضعية الشد (Ctrl+D)',
+                  body: 'انقر لإضافة نقاط مسار فيكتور حر، واضغط مع الاستمرار على Ctrl+D لسحب أذرع الانحناء وتشكيل الميلان بسلاسة. اختر من بين 4 أنواع زوايا (حادة، دائرية، مشطوفة، مقوّسة للداخل).',
+                },
+                {
+                  title: 'منحنى بيزييه والقص الخطي',
+                  body: 'أداة بيزييه لرسم المنحنيات الدقيقة وإتمامها بمفتاح Enter، وأدوات القطع الخطي والمضلعي لتقسيم أي عنصر إلى شرائح مستقلة.',
+                },
+                {
+                  title: 'فرش الخط العربي (10 فرش)',
+                  body: 'فرش خط عربي متجاوبة مع زاوية القلم والدوران، مع إمكانية تحويل أي خط مرسوم مباشرة إلى مسار فيكتور SVG نظيف.',
+                },
+                {
+                  title: 'تدوير SVG ثلاثي الأبعاد (Revolve 3D)',
+                  body: 'حوّل أي مقطع فيكتور ثنائي الأبعاد إلى مجسم 3D SVG قابل للدوران والتلوين مع حفظه كطبقة أو كود HTML جاهز.',
+                },
+                {
+                  title: 'تحويل الصور إلى فيكتور (Image to Vector)',
+                  body: 'من تبويب الفيكتور يمكنك التقاط الطبقة النشطة أو رفع صورة لتحويلها تلقائياً إلى مسارات SVG قابلة للتعديل والتصدير.',
+                },
+                {
+                  title: 'الأشكال الجاهزة وتصدير SVG',
+                  body: 'أدرج أشكالاً هندسية وقلوباً ونجوماً كطبقات فيكتور أو كنوافذ ضبابية مباشرة، ثم صدّر مسارك كملف SVG بضغطة واحدة.',
+                },
+              ].map((card) => (
+                <div
+                  key={card.title}
+                  className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1"
+                >
+                  <div className="text-[12px] font-bold">{card.title}</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">{card.body}</p>
+                </div>
+              ))}
+            </div>
+          ) : activeTab === 'blur-windows' ? (
             <>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1">
+                  <div className="text-[12px] font-bold">طبقة الضبابية الحية المتحركة</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+                    طبقة مؤثرات مستقلة لا تنسخ الصورة داخلها، بل تقرأ ما تحتها لحظياً — أينما سحبتها فوق أي شكل قديم أو جديد تمنحه ضبابية فورية.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1">
+                  <div className="text-[12px] font-bold">مجموعة مؤثرات في طبقة واحدة (Multi-FX)</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+                    اجمع أكثر من مؤثر داخل نفس الطبقة (ضبابية + زجاج بلوري + توهج + تدوير ألوان + تباين + صبغة) مع تحكم مستقل بشدة وتفعيل كل مؤثر.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1">
+                  <div className="text-[12px] font-bold">الماسك الحاوي (↳ Clip to Below)</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+                    اضغط رمز ↳ على أي طبقة رسم أو مؤثرات لحصرها تماماً داخل حدود شكل الطبقة التي أسفلها بدون أي خروج عن الشكل.
+                  </p>
+                </div>
+              </div>
               {/* Visual Reference + Exact Layer Stack Blueprint */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
                 {/* Reference Preview */}
@@ -676,7 +717,7 @@ export const StudioGuideModal: React.FC<StudioGuideModalProps> = ({
                 </div>
               </section>
             </>
-          ) : (
+          ) : activeTab === 'tools' ? (
             <>
               {/* SECTION 1: TWO CIRCULAR RADIAL TOOLS */}
               <section className="flex flex-col gap-3">
@@ -765,15 +806,30 @@ export const StudioGuideModal: React.FC<StudioGuideModalProps> = ({
                   </div>
                 </div>
               </section>
+            </>
+          ) : activeTab === 'gestures' ? (
+            <div className="flex flex-col gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1">
+                  <div className="text-[12px] font-bold">استناد الإصبع الصغير — اليسار (⇄)</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+                    ضع الإصبع الصغير للاستناد في الجهة اليسرى (أو على زر ⇄ يسار اللوحة) مع الإصبعين الكبار لتحريك مساحة العمل يميناً ويساراً بسلاسة دون رسم خطوط غير مقصودة.
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1">
+                  <div className="text-[12px] font-bold">استناد الإصبع الصغير — اليمين (⇅ 🔍)</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">
+                    ضع الإصبع الصغير للاستناد في الجهة اليمنى (أو على زر ⇅ يمين اللوحة) مع الإصبعين الكبار للتكبير والتصغير (Pinch) وتحريك مساحة العمل للأعلى والأسفل.
+                  </p>
+                </div>
+              </div>
 
-              {/* SECTION 2: KEYBOARD DECK & SHORTCUTS */}
+              {/* KEYBOARD DECK & SHORTCUTS */}
               <section className="flex flex-col gap-2.5">
                 <div className="flex items-center gap-2">
-                  <Keyboard className="w-4 h-4 text-[#c8a96a] shrink-0" />
+                  <Keyboard className="w-4 h-4 text-[var(--studio-text-muted)] shrink-0" />
                   <h3 className="text-xs font-bold tracking-wide">
-                    {isAr
-                      ? '02. لوحة المفاتيح المدمجة واختصارات الكيبورد'
-                      : '02. On-Screen Keyboard Deck & Shortcuts'}
+                    لوحة المفاتيح المدمجة واختصارات الكيبورد
                   </h3>
                 </div>
 
@@ -796,7 +852,40 @@ export const StudioGuideModal: React.FC<StudioGuideModalProps> = ({
                   ))}
                 </div>
               </section>
-            </>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                {
+                  title: 'قائمة «إضافات» العلوية',
+                  body: 'تجمع صانع المتيريال والخامات PBR، وخامات 3D للكتب (جلد الحيوانات + قمة/قاع + شعر)، وفلاتر واستبدال ألوان الصورة في مكان واحد.',
+                },
+                {
+                  title: 'إدارة الزوايا 3D والأنماط الكودية',
+                  body: 'من الشريط الأيمن (3D / Code) يمكنك إمالة أي طبقة بمنظور ثلاثي الأبعاد أو تطبيق أنماط SVG كودية فورية.',
+                },
+                {
+                  title: 'التحكم بمقاسات الواجهة (مقاسات)',
+                  body: 'من زر «مقاسات» بالأعلى تحكم مباشرة في حجم النص وارتفاع الأيقونات وارتفاع الأزرار وارتفاع الأسطر (مع استثناء أزرار الكيبورد).',
+                },
+                {
+                  title: 'التصدير والنشر (HTML / PNG)',
+                  body: 'زر «تحميل HTML» يجهز ملف index.html مستقل للرفع المباشر على GitHub Pages، ومن قائمة «ملف» يمكنك تصدير PNG أو كود HTML جاهز.',
+                },
+                {
+                  title: 'رموز قائمة الطبقات',
+                  body: 'رمز القطرة يعني طبقة ضبابية حية، رمز النجوم يعني مجموعة مؤثرات (Multi-FX)، ورمز ↳ يعني أن الطبقة مقصوصة داخل الماسك أسفلها.',
+                },
+              ].map((card) => (
+                <div
+                  key={card.title}
+                  className="rounded-xl bg-[var(--studio-panel-alt)] border border-[var(--studio-border)] p-3 flex flex-col gap-1"
+                >
+                  <div className="text-[12px] font-bold">{card.title}</div>
+                  <p className="text-[11px] text-[var(--studio-text-muted)] leading-relaxed">{card.body}</p>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>

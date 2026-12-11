@@ -1,6 +1,7 @@
 import express from 'express';
 import type { Request, Response } from 'express';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -1029,6 +1030,412 @@ async function startServer() {
     } catch {
       res.status(400).send('Blocked or unreachable image URL');
     }
+  });
+
+  // 3b) Web HTML Page Editor + Live Launch + GitHub Repository Read/Commit APIs
+  const GITHUB_OWNER_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,38})$/;
+  const GITHUB_REPO_RE = /^[a-zA-Z0-9._-]{1,100}$/;
+  const GITHUB_BRANCH_RE = /^[a-zA-Z0-9._/-]{1,100}$/;
+  const LIVE_PAGE_ID_RE = /^[a-zA-Z0-9_-]{8,32}$/;
+  const MAX_LIVE_PAGES = 40;
+  const MAX_EDITABLE_HTML_BYTES = 2 * 1024 * 1024; // 2 MB
+
+  const liveLaunchedPages = new Map<
+    string,
+    { html: string; title: string; updatedAt: number }
+  >();
+
+  const sanitizeGitHubRepoParams = (
+    ownerRaw: unknown,
+    repoRaw: unknown,
+    branchRaw: unknown
+  ): { owner: string; repo: string; branch: string } | null => {
+    const owner = typeof ownerRaw === 'string' ? ownerRaw.trim().replace(/^@+/, '') : '';
+    const repo = typeof repoRaw === 'string' ? repoRaw.trim().replace(/\.git$/i, '') : '';
+    const branch =
+      typeof branchRaw === 'string' && branchRaw.trim() ? branchRaw.trim() : 'main';
+    if (!GITHUB_OWNER_RE.test(owner) || !GITHUB_REPO_RE.test(repo)) return null;
+    if (
+      !GITHUB_BRANCH_RE.test(branch) ||
+      branch.includes('..') ||
+      branch.startsWith('/') ||
+      branch.endsWith('/')
+    ) {
+      return null;
+    }
+    return { owner, repo, branch };
+  };
+
+  const sanitizeGitHubFilePath = (rawPath: unknown): string | null => {
+    if (typeof rawPath !== 'string') return null;
+    const cleaned = rawPath.trim().replace(/^\/+/, '');
+    if (!cleaned || cleaned.length > 300) return null;
+    if (cleaned.includes('\\') || /[\0-\x1f\x7f]/.test(cleaned)) return null;
+    const segments = cleaned.split('/');
+    for (const seg of segments) {
+      if (!seg || seg === '.' || seg === '..') return null;
+    }
+    return segments.join('/');
+  };
+
+  const buildGitHubHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    const token = (process.env.GITHUB_TOKEN || '').trim();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  const encodeGitHubPath = (cleanPath: string): string =>
+    cleanPath
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+
+  const computeGitHubPagesUrl = (owner: string, repo: string, filePath: string): string => {
+    const isUserSite = repo.toLowerCase() === `${owner.toLowerCase()}.github.io`;
+    const base = isUserSite ? `https://${owner}.github.io/` : `https://${owner}.github.io/${repo}/`;
+    const normalized = filePath.replace(/^docs\//i, '');
+    if (normalized.toLowerCase() === 'index.html') return base;
+    return `${base}${encodeGitHubPath(normalized)}`;
+  };
+
+  // Report server-side GitHub publish readiness (never exposes token)
+  app.get('/api/github/status', (_req: Request, res: Response) => {
+    res.json({
+      configured: Boolean((process.env.GITHUB_TOKEN || '').trim()),
+    });
+  });
+
+  // List HTML/CSS/JS/SVG files in a GitHub repository
+  app.get('/api/github/tree', async (req: Request, res: Response) => {
+    const params = sanitizeGitHubRepoParams(req.query.owner, req.query.repo, req.query.branch);
+    if (!params) {
+      res.status(400).json({ error: 'بيانات المستودع أو الفرع غير صالحة' });
+      return;
+    }
+
+    try {
+      const url = `https://api.github.com/repos/${encodeURIComponent(
+        params.owner
+      )}/${encodeURIComponent(params.repo)}/git/trees/${encodeURIComponent(
+        params.branch
+      )}?recursive=1`;
+      const ghRes = await fetch(url, {
+        headers: buildGitHubHeaders(),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+
+      if (!ghRes.ok) {
+        const msg =
+          ghRes.status === 404
+            ? 'المستودع أو الفرع غير موجود (أو خاص ويحتاج GITHUB_TOKEN)'
+            : ghRes.status === 403
+              ? 'تم بلوغ حد طلبات GitHub — أضف GITHUB_TOKEN في الإعدادات'
+              : `تعذر قراءة ملفات المستودع (${ghRes.status})`;
+        res.status(ghRes.status === 404 ? 404 : 502).json({ error: msg });
+        return;
+      }
+
+      const data = (await ghRes.json()) as {
+        tree?: Array<{ path?: string; type?: string; size?: number; sha?: string }>;
+      };
+      const webFileRe = /\.(?:html?|htm|css|js|svg|md)$/i;
+      const files = (Array.isArray(data.tree) ? data.tree : [])
+        .filter(
+          (item) =>
+            item.type === 'blob' &&
+            typeof item.path === 'string' &&
+            webFileRe.test(item.path) &&
+            !item.path.includes('node_modules/')
+        )
+        .map((item) => ({
+          path: item.path as string,
+          size: typeof item.size === 'number' ? item.size : 0,
+          sha: typeof item.sha === 'string' ? item.sha : '',
+        }))
+        .sort((a, b) => {
+          const aHtml = /\.html?$/i.test(a.path) ? 0 : 1;
+          const bHtml = /\.html?$/i.test(b.path) ? 0 : 1;
+          if (aHtml !== bHtml) return aHtml - bHtml;
+          return a.path.localeCompare(b.path);
+        })
+        .slice(0, 120);
+
+      res.json({
+        owner: params.owner,
+        repo: params.repo,
+        branch: params.branch,
+        files,
+      });
+    } catch {
+      res.status(502).json({ error: 'تعذر الاتصال بـ GitHub حالياً' });
+    }
+  });
+
+  // Read a specific file from GitHub repository
+  app.get('/api/github/file', async (req: Request, res: Response) => {
+    const params = sanitizeGitHubRepoParams(req.query.owner, req.query.repo, req.query.branch);
+    const filePath = sanitizeGitHubFilePath(req.query.path);
+    if (!params || !filePath) {
+      res.status(400).json({ error: 'مسار الملف أو بيانات المستودع غير صالحة' });
+      return;
+    }
+
+    try {
+      const url = `https://api.github.com/repos/${encodeURIComponent(
+        params.owner
+      )}/${encodeURIComponent(params.repo)}/contents/${encodeGitHubPath(
+        filePath
+      )}?ref=${encodeURIComponent(params.branch)}`;
+      const ghRes = await fetch(url, {
+        headers: buildGitHubHeaders(),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+
+      if (!ghRes.ok) {
+        res
+          .status(ghRes.status === 404 ? 404 : 502)
+          .json({ error: ghRes.status === 404 ? 'الملف غير موجود في هذا الفرع' : `فشل جلب الملف (${ghRes.status})` });
+        return;
+      }
+
+      const data = (await ghRes.json()) as {
+        content?: string;
+        encoding?: string;
+        sha?: string;
+        name?: string;
+        size?: number;
+        html_url?: string;
+      };
+
+      if (typeof data.size === 'number' && data.size > MAX_EDITABLE_HTML_BYTES) {
+        res.status(413).json({ error: 'حجم الملف أكبر من الحد المسموح للتحرير (2MB)' });
+        return;
+      }
+
+      const decoded =
+        data.encoding === 'base64' && typeof data.content === 'string'
+          ? Buffer.from(data.content.replace(/\n/g, ''), 'base64').toString('utf8')
+          : typeof data.content === 'string'
+            ? data.content
+            : '';
+
+      res.json({
+        owner: params.owner,
+        repo: params.repo,
+        branch: params.branch,
+        path: filePath,
+        sha: typeof data.sha === 'string' ? data.sha : '',
+        htmlUrl: typeof data.html_url === 'string' ? data.html_url : '',
+        pagesUrl: computeGitHubPagesUrl(params.owner, params.repo, filePath),
+        content: decoded,
+      });
+    } catch {
+      res.status(502).json({ error: 'تعذر قراءة الملف من GitHub' });
+    }
+  });
+
+  // Commit & push edited HTML directly to GitHub ("حفظ وإطلاق")
+  app.put('/api/github/publish', async (req: Request, res: Response) => {
+    const token = (process.env.GITHUB_TOKEN || '').trim();
+    if (!token) {
+      res.status(503).json({
+        error:
+          'للرفع المباشر على GitHub، أضف GITHUB_TOKEN في إعدادات الأسرار (Settings > Secrets). يمكنك الحفظ والإطلاق الفوري محلياً بدون توكن.',
+        needsToken: true,
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const params = sanitizeGitHubRepoParams(body.owner, body.repo, body.branch);
+    const filePath = sanitizeGitHubFilePath(body.path);
+    const content = typeof body.content === 'string' ? body.content : null;
+    const rawMsg =
+      typeof body.message === 'string' && body.message.trim()
+        ? body.message.trim().slice(0, 140)
+        : `Update ${filePath || 'page'} via Lama Quick Design Studio`;
+
+    if (!params || !filePath || content === null) {
+      res.status(400).json({ error: 'بيانات المستودع أو المسار أو المحتوى غير مكتملة' });
+      return;
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_EDITABLE_HTML_BYTES) {
+      res.status(413).json({ error: 'حجم المحتوى يتجاوز 2MB' });
+      return;
+    }
+
+    try {
+      const apiUrl = `https://api.github.com/repos/${encodeURIComponent(
+        params.owner
+      )}/${encodeURIComponent(params.repo)}/contents/${encodeGitHubPath(filePath)}`;
+      const headers = buildGitHubHeaders();
+
+      // Resolve latest SHA on the target branch if file already exists (prevents 409 conflicts)
+      let currentSha =
+        typeof body.sha === 'string' && /^[a-f0-9]{40}$/i.test(body.sha.trim())
+          ? body.sha.trim()
+          : undefined;
+      if (!currentSha) {
+        const checkRes = await fetch(
+          `${apiUrl}?ref=${encodeURIComponent(params.branch)}`,
+          {
+            headers,
+            signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+          }
+        );
+        if (checkRes.ok) {
+          const existing = (await checkRes.json()) as { sha?: string };
+          if (typeof existing.sha === 'string') currentSha = existing.sha;
+        }
+      }
+
+      const payload: Record<string, unknown> = {
+        message: rawMsg,
+        content: Buffer.from(content, 'utf8').toString('base64'),
+        branch: params.branch,
+      };
+      if (currentSha) payload.sha = currentSha;
+
+      const putRes = await fetch(apiUrl, {
+        method: 'PUT',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+
+      const putData = (await putRes.json().catch(() => ({}))) as {
+        message?: string;
+        content?: { sha?: string; html_url?: string };
+        commit?: { sha?: string; html_url?: string };
+      };
+
+      if (!putRes.ok) {
+        res.status(putRes.status === 401 || putRes.status === 403 ? putRes.status : 502).json({
+          error:
+            putRes.status === 401 || putRes.status === 403
+              ? 'صلاحيات GITHUB_TOKEN غير كافية للكتابة على هذا المستودع (يلزم Contents: Read and write)'
+              : putData.message || `تعذر رفع التعديل إلى GitHub (${putRes.status})`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        sha: putData.content?.sha || '',
+        fileUrl: putData.content?.html_url || '',
+        commitUrl: putData.commit?.html_url || '',
+        pagesUrl: computeGitHubPagesUrl(params.owner, params.repo, filePath),
+      });
+    } catch {
+      res.status(502).json({ error: 'تعذر إرسال التعديل إلى GitHub حالياً' });
+    }
+  });
+
+  // Fetch public HTML webpage source safely (SSRF-hardened) for editing inside the studio
+  app.get('/api/web-html/fetch', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 1200) {
+      res.status(400).json({ error: 'رابط غير صالح' });
+      return;
+    }
+
+    try {
+      const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+      const { response, finalUrl } = await safeFetchPublic(
+        normalized,
+        'text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.5'
+      );
+      if (!response.ok) {
+        res.status(502).json({ error: `تعذر جلب الصفحة (${response.status})` });
+        return;
+      }
+
+      const buf = await readResponseWithLimit(response, MAX_HTML_BYTES);
+      const html = buf.toString('utf8');
+      const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const title = titleMatch
+        ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 80)
+        : new URL(finalUrl).hostname;
+
+      res.json({
+        url: finalUrl,
+        title,
+        content: html,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تحميل كود الصفحة';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // Save & Launch edited HTML to an isolated live preview URL on this server
+  app.post('/api/web-html/launch', (req: Request, res: Response) => {
+    const body = req.body ?? {};
+    const html = typeof body.html === 'string' ? body.html : '';
+    const title =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 80)
+        : 'صفحة ويب معدّلة';
+    const requestedId =
+      typeof body.pageId === 'string' && LIVE_PAGE_ID_RE.test(body.pageId.trim())
+        ? body.pageId.trim()
+        : '';
+
+    if (!html.trim()) {
+      res.status(400).json({ error: 'كود HTML فارغ' });
+      return;
+    }
+    if (Buffer.byteLength(html, 'utf8') > MAX_EDITABLE_HTML_BYTES) {
+      res.status(413).json({ error: 'حجم صفحة HTML أكبر من الحد المسموح (2MB)' });
+      return;
+    }
+
+    const id = requestedId || crypto.randomBytes(6).toString('hex');
+    if (!liveLaunchedPages.has(id) && liveLaunchedPages.size >= MAX_LIVE_PAGES) {
+      const oldestKey = liveLaunchedPages.keys().next().value;
+      if (oldestKey) liveLaunchedPages.delete(oldestKey);
+    }
+    liveLaunchedPages.set(id, { html, title, updatedAt: Date.now() });
+
+    const relativeUrl = `/live-pages/${id}`;
+    res.json({
+      id,
+      title,
+      url: relativeUrl,
+      updatedAt: Date.now(),
+    });
+  });
+
+  // Serve launched HTML inside a sandboxed origin CSP so user HTML cannot access host studio cookies/storage
+  app.get('/live-pages/:id', (req: Request, res: Response) => {
+    const id = typeof req.params.id === 'string' ? req.params.id.trim() : '';
+    if (!LIVE_PAGE_ID_RE.test(id)) {
+      res.status(400).send('Invalid page ID');
+      return;
+    }
+    const entry = liveLaunchedPages.get(id);
+    if (!entry) {
+      res.status(404).send('Launched page not found or expired.');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader(
+      'Content-Security-Policy',
+      'sandbox allow-scripts allow-forms allow-popups'
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(entry.html);
   });
 
   // 4) Explicit direct file & attachment download routes (bypasses Vite SPA HTML interception!)

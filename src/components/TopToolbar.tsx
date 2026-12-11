@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { UITheme } from '../types/editor';
+import { downloadStandaloneIndexHtml } from '../utils/standaloneExport';
 import {
   ArrowLeftRight,
   BookOpen,
@@ -13,12 +14,14 @@ import {
   Globe,
   Languages,
   Layers,
+  Loader2,
   Lock,
   Maximize2,
   Minimize2,
   Moon,
   Palette,
   Redo2,
+  SlidersHorizontal,
   Sun,
   Undo2,
   Upload,
@@ -51,12 +54,22 @@ interface TopToolbarProps {
   onOpenExportModal: () => void;
   onOpenReadyHtmlModal: () => void;
   onOpenGitHubPublish: () => void;
+  isWebHtmlEditorOpen?: boolean;
+  onOpenWebHtmlEditor?: () => void;
   showRadialMenus: boolean;
   onToggleRadialMenus: () => void;
   uiFontScale: number;
   onDecreaseFontScale: () => void;
   onIncreaseFontScale: () => void;
   onResetFontScale: () => void;
+  uiTextPx: number;
+  uiIconPx: number;
+  uiBtnH: number;
+  uiLineH: number;
+  onChangeUiSizing: (
+    patch: Partial<{ textPx: number; iconPx: number; btnH: number; lineH: number }>
+  ) => void;
+  onResetUiSizing: () => void;
   isSplitBrowserOpen: boolean;
   onToggleSplitBrowser: () => void;
   isMaterialForgeOpen: boolean;
@@ -68,6 +81,7 @@ interface TopToolbarProps {
   isGuideOpen: boolean;
   onOpenGuide: () => void;
   libraryCount: number;
+  onNotify?: (message: string) => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -91,12 +105,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenExportModal,
   onOpenReadyHtmlModal,
   onOpenGitHubPublish,
+  isWebHtmlEditorOpen = false,
+  onOpenWebHtmlEditor,
   showRadialMenus,
   onToggleRadialMenus,
   uiFontScale,
   onDecreaseFontScale,
   onIncreaseFontScale,
   onResetFontScale,
+  uiTextPx,
+  uiIconPx,
+  uiBtnH,
+  uiLineH,
+  onChangeUiSizing,
+  onResetUiSizing,
   isSplitBrowserOpen,
   onToggleSplitBrowser,
   isMaterialForgeOpen,
@@ -108,15 +130,34 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   isGuideOpen,
   onOpenGuide,
   libraryCount,
+  onNotify,
 }) => {
   const openFileInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const sizePopoverRef = useRef<HTMLDivElement | null>(null);
+  const uiDensityRef = useRef<HTMLDivElement | null>(null);
+  const addonsRef = useRef<HTMLDivElement | null>(null);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [sizePresetsOpen, setSizePresetsOpen] = useState(false);
+  const [uiDensityOpen, setUiDensityOpen] = useState(false);
+  const [addonsOpen, setAddonsOpen] = useState(false);
+  const [downloadingHtml, setDownloadingHtml] = useState(false);
   const [draftW, setDraftW] = useState<string>(String(Math.round(pageWidth)));
   const [draftH, setDraftH] = useState<string>(String(Math.round(pageHeight)));
+
+  const handleQuickDownloadHtml = async () => {
+    if (downloadingHtml) return;
+    setDownloadingHtml(true);
+    try {
+      await downloadStandaloneIndexHtml('index.html');
+      onNotify?.('تم تحميل ملف index.html المستقل جاهز للرفع المباشر على GitHub Pages ✓');
+    } catch {
+      onNotify?.('تعذر تحميل ملف index.html حالياً');
+    } finally {
+      window.setTimeout(() => setDownloadingHtml(false), 350);
+    }
+  };
 
   useEffect(() => {
     setDraftW(String(Math.round(pageWidth)));
@@ -124,7 +165,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   }, [pageWidth, pageHeight]);
 
   useEffect(() => {
-    if (!fileMenuOpen && !sizePresetsOpen) return;
+    if (!fileMenuOpen && !sizePresetsOpen && !uiDensityOpen && !addonsOpen) return;
     const onDown = (e: MouseEvent) => {
       if (fileMenuOpen && menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setFileMenuOpen(false);
@@ -136,10 +177,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       ) {
         setSizePresetsOpen(false);
       }
+      if (
+        uiDensityOpen &&
+        uiDensityRef.current &&
+        !uiDensityRef.current.contains(e.target as Node)
+      ) {
+        setUiDensityOpen(false);
+      }
+      if (addonsOpen && addonsRef.current && !addonsRef.current.contains(e.target as Node)) {
+        setAddonsOpen(false);
+      }
     };
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
-  }, [fileMenuOpen, sizePresetsOpen]);
+  }, [fileMenuOpen, sizePresetsOpen, uiDensityOpen, addonsOpen]);
 
   const commitPageSize = (rawW = draftW, rawH = draftH) => {
     const parsedW = Math.round(Number(rawW));
@@ -339,60 +390,107 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }}
           />
 
-          {/* Direct Image Color Filters, Grading & Color Replacement Button */}
-          <button
-            type="button"
-            onClick={onOpenColorFilters}
-            title="فلاتر تغيير ألوان الصورة وأدوات تحرير واستبدال الألوان"
-            aria-pressed={isColorFiltersOpen}
-            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer ${
-              isColorFiltersOpen
-                ? 'bg-[#2563eb] text-white border-[#60a5fa]'
-                : 'bg-[#18181B] hover:bg-[#27272A] border-[#3F3F46] text-[#F4F4F5]'
-            }`}
-          >
-            <Palette className="w-3.5 h-3.5 shrink-0" />
-            <span>فلاتر وألوان</span>
-          </button>
+          {/* Unified "إضافات" Dropdown (Material Maker, 3D Leather Books, Color Filters) in App Theme Colors */}
+          <div ref={addonsRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setAddonsOpen((v) => !v)}
+              title="قائمة الإضافات: صانع المتيريال · خامات 3D للكتب · فلاتر وألوان"
+              aria-expanded={addonsOpen}
+              className={`h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+                addonsOpen || isMaterialForgeOpen || isLeather3DOpen || isColorFiltersOpen
+                  ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
+                  : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+              }`}
+            >
+              <Layers className="w-3 h-3 shrink-0" />
+              <span>إضافات</span>
+              <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
+            </button>
 
-          {/* Dedicated 3D Animal Leather Bookbinding Material Studio Tab */}
-          <button
-            type="button"
-            onClick={onToggleLeather3D}
-            title={
-              isLeather3DOpen
-                ? 'إغلاق تبويب خامات 3D (جلد الحيوانات للكتب)'
-                : 'فتح تبويب خامات 3D (خامة اللون + القمة والقاع + الشعر للكتب)'
-            }
-            aria-pressed={isLeather3DOpen}
-            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer ${
-              isLeather3DOpen
-                ? 'bg-[#c8a96a] text-[#14110b] border-[#f0d8a8]'
-                : 'bg-[#18181B] hover:bg-[#27272A] border-[#c8a96a]/55 text-[#f0d8a8]'
-            }`}
-          >
-            <BookOpen className="w-3.5 h-3.5 shrink-0" />
-            <span>خامات 3D للكتب</span>
-          </button>
+            {addonsOpen && (
+              <div
+                dir="rtl"
+                data-preserve-size="true"
+                className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] leading-[16px] text-[var(--studio-text)] z-50"
+              >
+                <MenuItem
+                  icon={<Layers className="w-3.5 h-3.5" />}
+                  label="صانع المتيريال والخامات"
+                  badge={isMaterialForgeOpen ? 'مفتوح' : undefined}
+                  onClick={() => {
+                    onToggleMaterialForge();
+                    setAddonsOpen(false);
+                  }}
+                />
+                <MenuItem
+                  icon={<BookOpen className="w-3.5 h-3.5" />}
+                  label="خامات 3D للكتب (جلد)"
+                  badge={isLeather3DOpen ? 'مفتوح' : undefined}
+                  onClick={() => {
+                    onToggleLeather3D();
+                    setAddonsOpen(false);
+                  }}
+                />
+                <MenuItem
+                  icon={<Palette className="w-3.5 h-3.5" />}
+                  label="فلاتر وألوان الصورة"
+                  badge={isColorFiltersOpen ? 'مفتوح' : undefined}
+                  onClick={() => {
+                    onOpenColorFilters();
+                    setAddonsOpen(false);
+                  }}
+                />
+                {onOpenWebHtmlEditor && (
+                  <MenuItem
+                    icon={<Code2 className="w-3.5 h-3.5" />}
+                    label="محرر صفحات الويب HTML و GitHub"
+                    badge={isWebHtmlEditorOpen ? 'مفتوح' : 'إطلاق'}
+                    onClick={() => {
+                      onOpenWebHtmlEditor();
+                      setAddonsOpen(false);
+                    }}
+                  />
+                )}
+              </div>
+            )}
+          </div>
 
-          {/* Direct Standalone Material Maker (صانع المتيريال / مولد الخامات) Button */}
+          {/* Direct Web HTML & GitHub Live Editor Button */}
+          {onOpenWebHtmlEditor && (
+            <button
+              type="button"
+              onClick={onOpenWebHtmlEditor}
+              title={
+                isAr
+                  ? 'تحرير صفحات الويب HTML أو من GitHub ورفع التعديل بزر حفظ وإطلاق'
+                  : 'Edit Web HTML or GitHub pages and Save & Launch'
+              }
+              className={`h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+                isWebHtmlEditorOpen
+                  ? 'bg-[#0084ff] text-white border-[#0084ff]'
+                  : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+              }`}
+            >
+              <Code2 className="w-3 h-3 shrink-0" />
+              <span>{isAr ? 'محرر الويب' : 'Web HTML'}</span>
+            </button>
+          )}
+
+          {/* Direct 1-Click Standalone index.html Download (App Theme Colors) */}
           <button
             type="button"
-            onClick={onToggleMaterialForge}
-            title={
-              isMaterialForgeOpen
-                ? 'إغلاق صانع المتيريال (مولد الخامات المستقل)'
-                : 'فتح صانع المتيريال المستقل (مولد الخامات PBR)'
-            }
-            aria-pressed={isMaterialForgeOpen}
-            className={`h-7 px-2.5 rounded-full border text-[11px] font-semibold transition-colors flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap ${
-              isMaterialForgeOpen
-                ? 'bg-white text-[#0B0B0C] border-white'
-                : 'bg-[#18181B] hover:bg-[#27272A] border-[#3F3F46] text-[#F4F4F5]'
-            }`}
+            onClick={handleQuickDownloadHtml}
+            disabled={downloadingHtml}
+            title="تحميل ملف index.html عادي مستقل جاهز للرفع المباشر على GitHub Pages"
+            className="h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)] disabled:opacity-60"
           >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>صانع المتيريال</span>
+            {downloadingHtml ? (
+              <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
+            ) : (
+              <Download className="w-3 h-3 shrink-0" />
+            )}
+            <span>تحميل HTML</span>
           </button>
 
           {/* Split-Screen Pinterest / Explore / Smart Library Button right next to File */}
@@ -452,24 +550,146 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Lock className="w-2.5 h-2.5 opacity-80" />
           </button>
 
-          {/* Exclamation Mark (!) Guide Button right next to File */}
+          {/* UI Density & Sizing Control Popover (Text / Icons / Buttons / Lines — exempting Keyboard) */}
+          <div ref={uiDensityRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setUiDensityOpen((v) => !v)}
+              title="التحكم بحجم النص وارتفاع الأيقونات والأزرار والأسطر (عدا أزرار الكيبورد)"
+              aria-pressed={uiDensityOpen}
+              className={`h-7 px-2 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+                uiDensityOpen
+                  ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
+                  : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+              }`}
+            >
+              <SlidersHorizontal className="w-3 h-3 shrink-0" />
+              <span>مقاسات</span>
+            </button>
+
+            {uiDensityOpen && (
+              <div
+                dir="rtl"
+                data-preserve-size="true"
+                className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-2xl p-3 text-[11px] leading-[15px] text-[var(--studio-text)] z-50 flex flex-col gap-2.5"
+              >
+                <div className="flex items-center justify-between border-b border-[var(--studio-border-subtle)] pb-1.5">
+                  <span className="font-bold text-[11px]">مقاسات الواجهة (عدا الكيبورد)</span>
+                  <button
+                    type="button"
+                    onClick={onResetUiSizing}
+                    className="px-2 py-0.5 rounded bg-[var(--studio-panel-alt)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] text-[10px] font-semibold cursor-pointer"
+                  >
+                    افتراضي 10/12
+                  </button>
+                </div>
+
+                <label className="flex flex-col gap-1">
+                  <span className="flex items-center justify-between text-[10.5px]">
+                    <span>حجم النص</span>
+                    <span className="font-mono font-bold text-[#c8a96a]">{uiTextPx}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={8}
+                    max={18}
+                    step={1}
+                    value={uiTextPx}
+                    onChange={(e) => onChangeUiSizing({ textPx: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="flex items-center justify-between text-[10.5px]">
+                    <span>ارتفاع الأيقونات</span>
+                    <span className="font-mono font-bold text-[#c8a96a]">{uiIconPx}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={8}
+                    max={22}
+                    step={1}
+                    value={uiIconPx}
+                    onChange={(e) => onChangeUiSizing({ iconPx: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="flex items-center justify-between text-[10.5px]">
+                    <span>ارتفاع الأزرار</span>
+                    <span className="font-mono font-bold text-[#c8a96a]">{uiBtnH}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={12}
+                    max={36}
+                    step={1}
+                    value={uiBtnH}
+                    onChange={(e) => onChangeUiSizing({ btnH: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="flex items-center justify-between text-[10.5px]">
+                    <span>ارتفاع الأسطر</span>
+                    <span className="font-mono font-bold text-[#c8a96a]">{uiLineH}px</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={28}
+                    step={1}
+                    value={uiLineH}
+                    onChange={(e) => onChangeUiSizing({ lineH: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-[var(--studio-border-subtle)]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeUiSizing({ textPx: 10, iconPx: 10, btnH: 12, lineH: 12 })
+                    }
+                    className="px-2 py-1 rounded-md bg-[#1F1F1F] text-white hover:bg-[#333333] text-[10px] font-bold cursor-pointer"
+                  >
+                    مضغوط (10 / 12)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeUiSizing({ textPx: 12, iconPx: 14, btnH: 26, lineH: 18 })
+                    }
+                    className="px-2 py-1 rounded-md bg-[var(--studio-panel-alt)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] text-[10px] font-bold cursor-pointer"
+                  >
+                    مريح (12 / 26)
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* "! ()" Categorized Instructions Center Button */}
           <button
             type="button"
             onClick={onOpenGuide}
             title={
               isAr
-                ? 'دليل الأدوات الدائرية ولوحة المفاتيح والاختصارات (!)'
-                : 'Circular Tools & Keyboard Shortcuts Guide (!)'
+                ? 'دليل التعليمات حسب الاختصاص ! ()'
+                : 'Categorized Instructions Guide ! ()'
             }
-            aria-label={isAr ? 'دليل الأدوات والاختصارات' : 'Circular Tools & Keyboard Guide'}
+            aria-label={isAr ? 'دليل التعليمات حسب الاختصاص' : 'Instructions Guide'}
             aria-pressed={isGuideOpen}
-            className={`w-7 h-7 rounded-full border text-[13px] font-black transition-colors flex items-center justify-center shadow-sm cursor-pointer ${
+            className={`h-7 px-2 rounded-full border font-bold transition-colors flex items-center justify-center shadow-sm cursor-pointer whitespace-nowrap ${
               isGuideOpen
-                ? 'bg-[#1F1F1F] border-[#c8a96a] text-[#f5e1b5]'
+                ? 'bg-[var(--studio-accent)] border-[var(--studio-accent)] text-white'
                 : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
             }`}
           >
-            !
+            ! ()
           </button>
 
           {/* File Dropdown Pill */}
@@ -616,6 +836,21 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     setFileMenuOpen(false);
                   }}
                 />
+                {onOpenWebHtmlEditor && (
+                  <MenuItem
+                    icon={<Code2 className="w-3.5 h-3.5" />}
+                    label={
+                      isAr
+                        ? 'محرر صفحات الويب HTML و GitHub (حفظ وإطلاق)...'
+                        : 'Edit Web HTML / GitHub (Save & Launch)...'
+                    }
+                    badge="EDIT"
+                    onClick={() => {
+                      onOpenWebHtmlEditor();
+                      setFileMenuOpen(false);
+                    }}
+                  />
+                )}
                 <MenuItem
                   icon={<Globe className="w-3.5 h-3.5" />}
                   label={isAr ? 'نشر على GitHub Pages...' : 'Publish to GitHub Pages...'}

@@ -9,14 +9,20 @@ import {
   EffectLayer,
   FillMode,
   GradientConfig,
+  PatternBrushSettings,
   RasterLayer,
   SelectionBooleanMode,
   SnapGuide,
   StrokePoint,
   ToolId,
   VectorPenSettings,
+  VectorPointRef,
 } from '../types/editor';
 import { buildVectorPenSvgPath } from '../utils/vectorPenMath';
+import {
+  getCachedPatternImage,
+  renderPatternAlongPolyline,
+} from '../utils/patternPathEngine';
 import {
   applyGradientToCanvas,
   cloneCanvas,
@@ -46,6 +52,7 @@ interface CanvasWorkspaceProps {
   revision: number;
   activeTool: ToolId;
   brush: BrushSettings;
+  patternBrush?: PatternBrushSettings;
   cloneSettings: CloneStampSettings;
   onChangeCloneSettings: (patch: Partial<CloneStampSettings>) => void;
   gradient: GradientConfig;
@@ -70,6 +77,9 @@ interface CanvasWorkspaceProps {
   onChangeVectorPen: (patch: Partial<VectorPenSettings>) => void;
   vectorPenPoints: BezierPoint[];
   onChangeVectorPenPoints: React.Dispatch<React.SetStateAction<BezierPoint[]>>;
+  joinPointSelection?: VectorPointRef[];
+  onChangeJoinPointSelection?: React.Dispatch<React.SetStateAction<VectorPointRef[]>>;
+  onExecuteJoinOrMergePoints?: (mode: 'connect' | 'merge') => void;
   polygonSelectPoints: { x: number; y: number }[];
   onChangePolygonSelectPoints: React.Dispatch<
     React.SetStateAction<{ x: number; y: number }[]>
@@ -113,6 +123,13 @@ interface CanvasWorkspaceProps {
     pageY: number,
     sampleSource: HTMLCanvasElement
   ) => void;
+  onEnsureDrawableLayer?: () => RasterLayer | null;
+  selectedVectorPointIdx?: number | null;
+  onSelectVectorPointIdx?: (idx: number | null) => void;
+  editingVectorLayerId?: string | null;
+  onRequestEditActiveVectorLayer?: () => void;
+  onCommitVectorPen?: () => void;
+  onClearVectorPen?: () => void;
 }
 
 interface BoxBounds {
@@ -128,6 +145,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   revision,
   activeTool,
   brush,
+  patternBrush,
   cloneSettings,
   onChangeCloneSettings,
   gradient,
@@ -152,6 +170,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   onChangeVectorPen,
   vectorPenPoints,
   onChangeVectorPenPoints,
+  joinPointSelection = [],
+  onChangeJoinPointSelection,
+  onExecuteJoinOrMergePoints,
   polygonSelectPoints,
   onChangePolygonSelectPoints,
   onFinalizePolygonSelect,
@@ -178,6 +199,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   onPickEyedropperColor,
   onFillSelection,
   onFloodFillAtPoint,
+  onEnsureDrawableLayer,
+  selectedVectorPointIdx = null,
+  onSelectVectorPointIdx,
+  editingVectorLayerId = null,
+  onRequestEditActiveVectorLayer,
+  onCommitVectorPen,
+  onClearVectorPen,
 }) => {
   const compositeRef = useRef<HTMLCanvasElement | null>(null);
   const selectionOverlayRef = useRef<HTMLCanvasElement | null>(null);
@@ -185,11 +213,38 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const brushStrokePointsRef = useRef<StrokePoint[]>([]);
   const [internalZoom, setInternalZoom] = useState<number>(1);
   const zoom = controlledZoom ?? internalZoom;
+  const zoomRef = useRef<number>(zoom);
+  zoomRef.current = zoom;
   const setZoom = (updater: number | ((prev: number) => number)) => {
-    const next = typeof updater === 'function' ? updater(zoom) : updater;
+    const next = typeof updater === 'function' ? updater(zoomRef.current) : updater;
+    zoomRef.current = next;
     if (onChangeZoom) onChangeZoom(next);
     else setInternalZoom(next);
   };
+  const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [pinkyNavState, setPinkyNavState] = useState<{
+    active: boolean;
+    side: 'left' | 'right' | null;
+    label: string;
+  }>({ active: false, side: null, label: '' });
+  const pinkyTouchesRef = useRef<
+    Map<
+      number,
+      {
+        id: number;
+        startX: number;
+        startY: number;
+        x: number;
+        y: number;
+        prevX: number;
+        prevY: number;
+        totalTravel: number;
+        padSide: 'left' | 'right' | null;
+      }
+    >
+  >(new Map());
+  const pinkyAnchorIdRef = useRef<number | null>(null);
+  const pinkyAnchorSideRef = useRef<'left' | 'right' | null>(null);
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([]);
   const [dragShape, setDragShape] = useState<{
     x0: number;
@@ -242,6 +297,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       | 'move-layer'
       | 'resize-layer'
       | 'brush'
+      | 'pattern-brush'
       | 'select-brush'
       | 'lasso'
       | 'select-rect'
@@ -249,6 +305,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       | 'pen-drag-handle'
       | 'vector-pen-drag-handle'
       | 'vector-pen-pull-node'
+      | 'vector-pen-move-node'
+      | 'vector-pen-move-handle-in'
+      | 'vector-pen-move-handle-out'
       | 'crop-rect'
       | 'slice-line'
       | 'select-split-line'
@@ -288,17 +347,24 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     effectiveMode: 'replace',
   });
   const activePointerIdRef = useRef<number | null>(null);
+  const activeStrokeLayerRef = useRef<RasterLayer | null>(null);
+  const patternBeforeCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const patternStrokePointsRef = useRef<{ x: number; y: number }[]>([]);
+  const lastCornerClickRef = useRef<{ idx: number; ts: number }>({ idx: -1, ts: 0 });
   const virtualShiftRef = useRef(virtualShift);
   virtualShiftRef.current = virtualShift;
   const virtualCtrlRef = useRef(virtualCtrl);
   virtualCtrlRef.current = virtualCtrl;
 
-  // Render composite canvas whenever layers or revision changes
+  // Render composite canvas whenever layers or revision changes (hide live-edited vector layer to prevent double-vision)
   useEffect(() => {
     const canvas = compositeRef.current;
     if (!canvas) return;
-    renderComposite(canvas, page.layers, page.width, page.height);
-  }, [page, revision]);
+    const layersToRender = editingVectorLayerId
+      ? page.layers.filter((l) => l.id !== editingVectorLayerId)
+      : page.layers;
+    renderComposite(canvas, layersToRender, page.width, page.height);
+  }, [page, revision, editingVectorLayerId]);
 
   // Animate marching ants on selection overlay
   useEffect(() => {
@@ -397,6 +463,181 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     return selectionMode;
   };
 
+  const resolvePinkySide = (
+    anchor: { x: number; padSide: 'left' | 'right' | null },
+    allPoints: { x: number }[]
+  ): 'left' | 'right' => {
+    if (anchor.padSide) return anchor.padSide;
+    const rect = stageRef.current?.getBoundingClientRect();
+    const midX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const avgX =
+      allPoints.reduce((acc, p) => acc + p.x, 0) / Math.max(1, allPoints.length);
+    return avgX < midX ? 'left' : 'right';
+  };
+
+  const cancelActiveDrawingForNav = () => {
+    if (interactionRef.current.active) {
+      interactionRef.current.active = false;
+      interactionRef.current.kind = 'none';
+      activePointerIdRef.current = null;
+      setDragShape(null);
+      setLassoPoints([]);
+      setSliceLine(null);
+      setGradLine(null);
+      setSnapGuides([]);
+    }
+  };
+
+  const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement | null;
+    const padAttr = targetEl?.closest?.('[data-pinky-pad]')?.getAttribute('data-pinky-pad');
+    const padSide: 'left' | 'right' | null =
+      padAttr === 'left' || padAttr === 'right' ? padAttr : null;
+
+    if (e.pointerType !== 'touch' && !padSide) return;
+
+    const pt = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      prevX: e.clientX,
+      prevY: e.clientY,
+      totalTravel: 0,
+      padSide,
+    };
+    pinkyTouchesRef.current.set(e.pointerId, pt);
+
+    if (padSide) {
+      pinkyAnchorIdRef.current = e.pointerId;
+      pinkyAnchorSideRef.current = padSide;
+      cancelActiveDrawingForNav();
+      setPinkyNavState({
+        active: true,
+        side: padSide,
+        label:
+          padSide === 'left'
+            ? 'استناد الإصبع الصغير (يسار) · حرّك مساحة العمل يمين ويسار ⇄'
+            : 'استناد الإصبع الصغير (يمين) · تكبير/تصغير + تحريك أعلى وأسفل ⇅',
+      });
+      e.stopPropagation();
+      return;
+    }
+
+    const all = Array.from(pinkyTouchesRef.current.values());
+    const hasAnchoredPinky =
+      pinkyAnchorIdRef.current !== null &&
+      pinkyTouchesRef.current.has(pinkyAnchorIdRef.current);
+
+    if (all.length >= 3 || (hasAnchoredPinky && all.length >= 2)) {
+      cancelActiveDrawingForNav();
+      let anchor = hasAnchoredPinky
+        ? pinkyTouchesRef.current.get(pinkyAnchorIdRef.current!)!
+        : all.reduce((best, cur) => (cur.totalTravel < best.totalTravel ? cur : best), all[0]);
+      pinkyAnchorIdRef.current = anchor.id;
+      const side = pinkyAnchorSideRef.current ?? resolvePinkySide(anchor, all);
+      pinkyAnchorSideRef.current = side;
+      setPinkyNavState({
+        active: true,
+        side,
+        label:
+          side === 'left'
+            ? 'استناد الإصبع الصغير (يسار) · تحريك مساحة العمل يمين ويسار ⇄'
+            : 'استناد الإصبع الصغير (يمين) · تكبير/تصغير + تحريك أعلى وأسفل ⇅',
+      });
+      e.stopPropagation();
+    }
+  };
+
+  const handleStagePointerMoveCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    const tracked = pinkyTouchesRef.current.get(e.pointerId);
+    if (!tracked) return;
+
+    const stepDist = Math.hypot(e.clientX - tracked.x, e.clientY - tracked.y);
+    tracked.prevX = tracked.x;
+    tracked.prevY = tracked.y;
+    tracked.x = e.clientX;
+    tracked.y = e.clientY;
+    tracked.totalTravel += stepDist;
+
+    const all = Array.from(pinkyTouchesRef.current.values());
+    const hasAnchoredPinky =
+      pinkyAnchorIdRef.current !== null &&
+      pinkyTouchesRef.current.has(pinkyAnchorIdRef.current);
+
+    const isNavActive = all.length >= 3 || (hasAnchoredPinky && all.length >= 2);
+    if (!isNavActive) return;
+
+    cancelActiveDrawingForNav();
+    const anchor = hasAnchoredPinky
+      ? pinkyTouchesRef.current.get(pinkyAnchorIdRef.current!)!
+      : all.reduce((best, cur) => (cur.totalTravel < best.totalTravel ? cur : best), all[0]);
+    pinkyAnchorIdRef.current = anchor.id;
+    const side = pinkyAnchorSideRef.current ?? resolvePinkySide(anchor, all);
+    pinkyAnchorSideRef.current = side;
+
+    const movers = all.filter((p) => p.id !== anchor.id);
+    if (movers.length === 0) return;
+
+    if (side === 'left') {
+      // Left Pinky-Anchor Mode: Horizontal workspace pan (Left <-> Right)
+      const dx =
+        movers.reduce((sum, m) => sum + (m.x - m.prevX), 0) / movers.length;
+      if (Math.abs(dx) > 0.05) {
+        setPanOffset((prev) => ({
+          x: clamp(prev.x + dx * 1.15, -2400, 2400),
+          y: prev.y,
+        }));
+      }
+    } else {
+      // Right Pinky-Anchor Mode: Pinch Zoom In/Out + Vertical workspace pan (Up <-> Down)
+      const dy =
+        movers.reduce((sum, m) => sum + (m.y - m.prevY), 0) / movers.length;
+      if (Math.abs(dy) > 0.05) {
+        setPanOffset((prev) => ({
+          x: prev.x,
+          y: clamp(prev.y + dy * 1.15, -2400, 2400),
+        }));
+      }
+      if (movers.length >= 2) {
+        const m0 = movers[0];
+        const m1 = movers[1];
+        const prevDist = Math.hypot(m0.prevX - m1.prevX, m0.prevY - m1.prevY);
+        const currDist = Math.hypot(m0.x - m1.x, m0.y - m1.y);
+        if (prevDist > 12 && currDist > 12) {
+          const ratio = currDist / prevDist;
+          if (Math.abs(ratio - 1) > 0.002) {
+            setZoom((z) => clamp(+(z * ratio).toFixed(3), 0.25, 3.5));
+          }
+        }
+      }
+    }
+
+    // Consume deltas so multi-finger events don't double-apply
+    for (const m of movers) {
+      m.prevX = m.x;
+      m.prevY = m.y;
+    }
+
+    e.stopPropagation();
+  };
+
+  const handleStagePointerUpCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pinkyTouchesRef.current.has(e.pointerId)) return;
+    pinkyTouchesRef.current.delete(e.pointerId);
+
+    if (pinkyAnchorIdRef.current === e.pointerId) {
+      pinkyAnchorIdRef.current = null;
+      pinkyAnchorSideRef.current = null;
+    }
+
+    const remaining = pinkyTouchesRef.current.size;
+    if (remaining === 0 || (pinkyAnchorIdRef.current === null && remaining < 3)) {
+      setPinkyNavState({ active: false, side: null, label: '' });
+    }
+  };
+
   const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Clicking outside the artboard with Ctrl deselects all
     if (e.target === e.currentTarget) {
@@ -408,6 +649,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (pinkyNavState.active || pinkyTouchesRef.current.size >= 3) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     // Ignore secondary touches on canvas while an active stroke/drag is in progress (iPad multi-touch safety)
     if (
@@ -746,9 +988,70 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    // Vector Pen Drawing Tool (with iPad & Desktop Ctrl+D Curve Pull Mode + 4 Corner Styles!)
+    // Vector Pen Drawing, Cross-Shape Point Join/Merge & Post-Drawing Corner/Angle Editor
     if (activeTool === 'vector-pen') {
       const pullActive = Boolean(dupChordArmed || vectorPen.pullMode);
+      const editCorners = Boolean(vectorPen.editCornersMode);
+
+      // 0. Cross-Shape Point Join / Merge Selection Mode: pick Point 1 & Point 2 on same or different shapes!
+      if (vectorPen.joinPointsMode && onChangeJoinPointSelection) {
+        const hitR = 14 / zoom;
+        let bestRef: VectorPointRef | null = null;
+        let bestDist = hitR;
+
+        // Check live vectorPenPoints
+        for (let i = 0; i < vectorPenPoints.length; i++) {
+          const d = Math.hypot(x - vectorPenPoints[i].x, y - vectorPenPoints[i].y);
+          if (d <= bestDist) {
+            bestDist = d;
+            bestRef = { source: 'live', pointIdx: i };
+          }
+        }
+
+        // Check all other visible committed vector layers on this page
+        for (const l of page.layers) {
+          if (
+            l.type !== 'raster' ||
+            !l.visible ||
+            l.id === editingVectorLayerId ||
+            !l.vectorStrokeMeta?.bezierPoints ||
+            l.vectorStrokeMeta.bezierPoints.length < 2
+          ) {
+            continue;
+          }
+          const sx = l.scaleX || 1;
+          const sy = l.scaleY || 1;
+          const ox = l.x || 0;
+          const oy = l.y || 0;
+          const pts = l.vectorStrokeMeta.bezierPoints;
+          for (let i = 0; i < pts.length; i++) {
+            const wx = ox + pts[i].x * sx;
+            const wy = oy + pts[i].y * sy;
+            const d = Math.hypot(x - wx, y - wy);
+            if (d <= bestDist) {
+              bestDist = d;
+              bestRef = { source: 'layer', layerId: l.id, pointIdx: i };
+            }
+          }
+        }
+
+        if (bestRef) {
+          const picked = bestRef;
+          onChangeJoinPointSelection((prev) => {
+            const isSameRef = (a: VectorPointRef, b: VectorPointRef) =>
+              a.source === b.source && a.layerId === b.layerId && a.pointIdx === b.pointIdx;
+            const existingIdx = prev.findIndex((item) => isSameRef(item, picked));
+            if (existingIdx !== -1) {
+              return prev.filter((_, idx) => idx !== existingIdx);
+            }
+            if (prev.length >= 2) {
+              return [picked];
+            }
+            return [...prev, picked];
+          });
+        }
+        return;
+      }
 
       if (pullActive && vectorPenPoints.length > 0) {
         // Pull Mode (Ctrl+D): grab nearest anchor (or last anchor) and bend its Bezier handles smoothly!
@@ -764,6 +1067,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         if (bestDist > 90 / zoom) {
           targetIdx = vectorPenPoints.length - 1;
         }
+        onSelectVectorPointIdx?.(targetIdx);
         onChangeVectorPenPoints((prev) => {
           if (targetIdx < 0 || targetIdx >= prev.length) return prev;
           const next = [...prev];
@@ -800,16 +1104,138 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         return;
       }
 
-      // Clicking near first point closes the vector path
-      if (
-        vectorPenPoints.length >= 3 &&
-        Math.hypot(x - vectorPenPoints[0].x, y - vectorPenPoints[0].y) < 14 / zoom
-      ) {
-        onChangeVectorPen({ closed: true });
+      // 1. Check hit on any existing Bezier handle (in/out) so angles & curves can ALWAYS be edited directly!
+      const handleHitR = 11 / zoom;
+      for (let i = 0; i < vectorPenPoints.length; i++) {
+        const pt = vectorPenPoints[i];
+        const hasOut = Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 1.5;
+        const hasIn = Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 1.5;
+        if (hasOut && Math.hypot(x - pt.outX, y - pt.outY) <= handleHitR) {
+          onSelectVectorPointIdx?.(i);
+          interactionRef.current = {
+            active: true,
+            kind: 'vector-pen-move-handle-out',
+            activeNodeIdx: i,
+            startX: x,
+            startY: y,
+            lastX: x,
+            lastY: y,
+            strokeDistance: 0,
+            origLayerX: 0,
+            origLayerY: 0,
+            origScaleX: 1,
+            origScaleY: 1,
+            origMaskW: 0,
+            origMaskH: 0,
+            axisLock: 'none',
+            effectiveMode: mode,
+          };
+          return;
+        }
+        if (hasIn && Math.hypot(x - pt.inX, y - pt.inY) <= handleHitR) {
+          onSelectVectorPointIdx?.(i);
+          interactionRef.current = {
+            active: true,
+            kind: 'vector-pen-move-handle-in',
+            activeNodeIdx: i,
+            startX: x,
+            startY: y,
+            lastX: x,
+            lastY: y,
+            strokeDistance: 0,
+            origLayerX: 0,
+            origLayerY: 0,
+            origScaleX: 1,
+            origScaleY: 1,
+            origMaskW: 0,
+            origMaskH: 0,
+            axisLock: 'none',
+            effectiveMode: mode,
+          };
+          return;
+        }
+      }
+
+      // 2. Check hit on any existing corner anchor vertex
+      const nodeHitR = 13 / zoom;
+      let hitNodeIdx = -1;
+      for (let i = 0; i < vectorPenPoints.length; i++) {
+        if (Math.hypot(x - vectorPenPoints[i].x, y - vectorPenPoints[i].y) <= nodeHitR) {
+          hitNodeIdx = i;
+          break;
+        }
+      }
+
+      if (hitNodeIdx !== -1) {
+        // Clicking first point while drawing (>=3 pts, open path) closes shape & switches straight into Corner Edit mode!
+        if (!editCorners && !vectorPen.closed && hitNodeIdx === 0 && vectorPenPoints.length >= 3) {
+          onChangeVectorPen({ closed: true, editCornersMode: true });
+          onSelectVectorPointIdx?.(0);
+          interactionRef.current = {
+            active: true,
+            kind: 'vector-pen-move-node',
+            activeNodeIdx: 0,
+            startX: x,
+            startY: y,
+            lastX: x,
+            lastY: y,
+            strokeDistance: 0,
+            origLayerX: 0,
+            origLayerY: 0,
+            origScaleX: 1,
+            origScaleY: 1,
+            origMaskW: 0,
+            origMaskH: 0,
+            axisLock: 'none',
+            effectiveMode: mode,
+          };
+          return;
+        }
+
+        // Double-click on a corner toggles between Sharp corner and Smooth Bezier curve!
+        const now = Date.now();
+        const isDblClick =
+          lastCornerClickRef.current.idx === hitNodeIdx &&
+          now - lastCornerClickRef.current.ts < 340;
+        lastCornerClickRef.current = { idx: hitNodeIdx, ts: now };
+        onSelectVectorPointIdx?.(hitNodeIdx);
+
+        if (isDblClick) {
+          onChangeVectorPenPoints((prev) => {
+            if (hitNodeIdx < 0 || hitNodeIdx >= prev.length) return prev;
+            const next = [...prev];
+            const pt = next[hitNodeIdx];
+            const isCurved =
+              Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 2 ||
+              Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 2;
+            if (isCurved) {
+              // Convert back to crisp corner vertex
+              next[hitNodeIdx] = { ...pt, inX: pt.x, inY: pt.y, outX: pt.x, outY: pt.y };
+            } else {
+              // Auto-compute smooth symmetric tangent handles from neighbors
+              const n = prev.length;
+              const prevPt = prev[(hitNodeIdx - 1 + n) % n];
+              const nextPt = prev[(hitNodeIdx + 1) % n];
+              const tx = (nextPt.x - prevPt.x) * 0.22;
+              const ty = (nextPt.y - prevPt.y) * 0.22;
+              next[hitNodeIdx] = {
+                ...pt,
+                inX: pt.x - tx,
+                inY: pt.y - ty,
+                outX: pt.x + tx,
+                outY: pt.y + ty,
+              };
+            }
+            return next;
+          });
+          return;
+        }
+
+        // Grab & move this corner vertex smoothly!
         interactionRef.current = {
           active: true,
-          kind: 'vector-pen-pull-node',
-          activeNodeIdx: 0,
+          kind: 'vector-pen-move-node',
+          activeNodeIdx: hitNodeIdx,
           startX: x,
           startY: y,
           lastX: x,
@@ -827,7 +1253,71 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         return;
       }
 
-      // Place new anchor point (click for sharp/styled corner, or drag immediately to pull curve handles)
+      // 3. In Edit Corners Mode: clicking near any edge inserts a new corner vertex on that segment!
+      if (editCorners && vectorPenPoints.length >= 2) {
+        const segCount = vectorPen.closed ? vectorPenPoints.length : vectorPenPoints.length - 1;
+        let bestSeg = -1;
+        let bestDist = 10 / zoom;
+        let insertPt = { x, y };
+        for (let s = 0; s < segCount; s++) {
+          const p0 = vectorPenPoints[s];
+          const p1 = vectorPenPoints[(s + 1) % vectorPenPoints.length];
+          const vx = p1.x - p0.x;
+          const vy = p1.y - p0.y;
+          const lenSq = vx * vx + vy * vy;
+          if (lenSq < 1) continue;
+          const t = clamp(((x - p0.x) * vx + (y - p0.y) * vy) / lenSq, 0.08, 0.92);
+          const projX = p0.x + t * vx;
+          const projY = p0.y + t * vy;
+          const dist = Math.hypot(x - projX, y - projY);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestSeg = s;
+            insertPt = { x: projX, y: projY };
+          }
+        }
+        if (bestSeg !== -1) {
+          const insertIdx = bestSeg + 1;
+          const inserted: BezierPoint = {
+            x: insertPt.x,
+            y: insertPt.y,
+            inX: insertPt.x,
+            inY: insertPt.y,
+            outX: insertPt.x,
+            outY: insertPt.y,
+          };
+          onChangeVectorPenPoints((prev) => {
+            const next = [...prev];
+            next.splice(insertIdx, 0, inserted);
+            return next;
+          });
+          onSelectVectorPointIdx?.(insertIdx);
+          interactionRef.current = {
+            active: true,
+            kind: 'vector-pen-move-node',
+            activeNodeIdx: insertIdx,
+            startX: insertPt.x,
+            startY: insertPt.y,
+            lastX: insertPt.x,
+            lastY: insertPt.y,
+            strokeDistance: 0,
+            origLayerX: 0,
+            origLayerY: 0,
+            origScaleX: 1,
+            origScaleY: 1,
+            origMaskW: 0,
+            origMaskH: 0,
+            axisLock: 'none',
+            effectiveMode: mode,
+          };
+          return;
+        }
+        // Clicked empty space in Edit Corners mode -> deselect corner without adding unwanted point
+        onSelectVectorPointIdx?.(null);
+        return;
+      }
+
+      // 4. Normal Drawing Mode: Place new anchor point (click for corner, or drag immediately to pull curve handles)
       const newPt: BezierPoint = {
         x,
         y,
@@ -838,6 +1328,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       };
       const newIdx = vectorPenPoints.length;
       onChangeVectorPenPoints((prev) => [...prev, newPt]);
+      onSelectVectorPointIdx?.(newIdx);
       interactionRef.current = {
         active: true,
         kind: 'vector-pen-drag-handle',
@@ -1004,23 +1495,100 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    // Brush / Eraser / Restore / Smart Healing Hide Brush
+    // Pattern Brush (freehand image-along-curve painting with live rotation & curve bending)
+    if (activeTool === 'pattern-brush') {
+      if (!patternBrush?.imageDataUrl) return;
+      let targetLayer: RasterLayer | null =
+        activeLayer && activeLayer.type === 'raster' && !activeLayer.locked
+          ? activeLayer
+          : null;
+      if (!targetLayer && onEnsureDrawableLayer) {
+        targetLayer = onEnsureDrawableLayer();
+      }
+      if (!targetLayer) return;
+      activeStrokeLayerRef.current = targetLayer;
+      patternBeforeCanvasRef.current = cloneCanvas(targetLayer.canvas);
+
+      const lx = (x - targetLayer.x) / targetLayer.scaleX;
+      const ly = (y - targetLayer.y) / targetLayer.scaleY;
+      patternStrokePointsRef.current = [{ x: lx, y: ly }];
+
+      const tileImg = getCachedPatternImage(patternBrush.imageDataUrl);
+      if (tileImg) {
+        const ctx = targetLayer.canvas.getContext('2d');
+        if (ctx) {
+          const avgScale = Math.max(
+            0.05,
+            (Math.abs(targetLayer.scaleX) + Math.abs(targetLayer.scaleY)) / 2
+          );
+          renderPatternAlongPolyline(
+            ctx,
+            tileImg,
+            [
+              { x: lx - 0.5, y: ly },
+              { x: lx + 0.5, y: ly },
+            ],
+            { ...patternBrush, size: patternBrush.size / avgScale },
+            false
+          );
+          if (compositeRef.current) {
+            const layersToDraw = page.layers.some((l) => l.id === targetLayer!.id)
+              ? page.layers
+              : [...page.layers, targetLayer];
+            renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
+          }
+        }
+      }
+
+      interactionRef.current = {
+        active: true,
+        kind: 'pattern-brush',
+        startX: x,
+        startY: y,
+        lastX: x,
+        lastY: y,
+        strokeDistance: 0,
+        origLayerX: 0,
+        origLayerY: 0,
+        origScaleX: 1,
+        origScaleY: 1,
+        origMaskW: 0,
+        origMaskH: 0,
+        axisLock: 'none',
+        effectiveMode: mode,
+      };
+      return;
+    }
+
+    // Brush / Eraser / Restore / Smart Healing Hide Brush (Auto-creates drawable layer if current layer is Effect or locked!)
     if (
       activeTool === 'brush' ||
       activeTool === 'eraser' ||
       activeTool === 'restore' ||
       activeTool === 'healing-brush'
     ) {
-      if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) return;
-      const lx = (x - activeLayer.x) / activeLayer.scaleX;
-      const ly = (y - activeLayer.y) / activeLayer.scaleY;
+      let targetLayer: RasterLayer | null =
+        activeLayer && activeLayer.type === 'raster' && !activeLayer.locked
+          ? activeLayer
+          : null;
+      if (!targetLayer && activeTool === 'brush' && onEnsureDrawableLayer) {
+        targetLayer = onEnsureDrawableLayer();
+      }
+      if (!targetLayer) return;
+      activeStrokeLayerRef.current = targetLayer;
+
+      const lx = (x - targetLayer.x) / targetLayer.scaleX;
+      const ly = (y - targetLayer.y) / targetLayer.scaleY;
 
       brushStrokePointsRef.current =
-        activeTool === 'brush' && !activeLayer.editMaskMode ? [{ x: lx, y: ly }] : [];
+        activeTool === 'brush' && !targetLayer.editMaskMode ? [{ x: lx, y: ly }] : [];
 
-      applyRasterStroke(activeLayer, lx, ly, lx, ly, 0);
+      applyRasterStroke(targetLayer, lx, ly, lx, ly, 0);
       if (compositeRef.current) {
-        renderComposite(compositeRef.current, page.layers, page.width, page.height);
+        const layersToDraw = page.layers.some((l) => l.id === targetLayer!.id)
+          ? page.layers
+          : [...page.layers, targetLayer];
+        renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
       }
 
       interactionRef.current = {
@@ -1310,16 +1878,19 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
 
     // 3. Brush / Eraser / Restore
-    if (st.kind === 'brush' && activeLayer && activeLayer.type === 'raster') {
+    const strokeTarget =
+      activeStrokeLayerRef.current ??
+      (activeLayer && activeLayer.type === 'raster' ? activeLayer : null);
+    if (st.kind === 'brush' && strokeTarget) {
       const segDist = Math.hypot(x - st.lastX, y - st.lastY);
       st.strokeDistance += segDist;
       const progress = Math.min(1, st.strokeDistance / 320);
-      const lx0 = (st.lastX - activeLayer.x) / activeLayer.scaleX;
-      const ly0 = (st.lastY - activeLayer.y) / activeLayer.scaleY;
-      const lx1 = (x - activeLayer.x) / activeLayer.scaleX;
-      const ly1 = (y - activeLayer.y) / activeLayer.scaleY;
+      const lx0 = (st.lastX - strokeTarget.x) / strokeTarget.scaleX;
+      const ly0 = (st.lastY - strokeTarget.y) / strokeTarget.scaleY;
+      const lx1 = (x - strokeTarget.x) / strokeTarget.scaleX;
+      const ly1 = (y - strokeTarget.y) / strokeTarget.scaleY;
 
-      if (activeTool === 'brush' && !activeLayer.editMaskMode) {
+      if (activeTool === 'brush' && !strokeTarget.editMaskMode) {
         const pts = brushStrokePointsRef.current;
         const prevPt = pts[pts.length - 1];
         if (!prevPt || Math.hypot(lx1 - prevPt.x, ly1 - prevPt.y) >= 2.5) {
@@ -1327,9 +1898,51 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         }
       }
 
-      applyRasterStroke(activeLayer, lx0, ly0, lx1, ly1, progress);
+      applyRasterStroke(strokeTarget, lx0, ly0, lx1, ly1, progress);
       if (compositeRef.current) {
-        renderComposite(compositeRef.current, page.layers, page.width, page.height);
+        const layersToDraw = page.layers.some((l) => l.id === strokeTarget.id)
+          ? page.layers
+          : [...page.layers, strokeTarget];
+        renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
+      }
+      st.lastX = x;
+      st.lastY = y;
+      return;
+    }
+
+    // 3b. Pattern Brush live stroke (re-warps the image cleanly along the smoothed stroke path)
+    if (st.kind === 'pattern-brush' && strokeTarget && patternBrush?.imageDataUrl) {
+      const lx = (x - strokeTarget.x) / strokeTarget.scaleX;
+      const ly = (y - strokeTarget.y) / strokeTarget.scaleY;
+      const pts = patternStrokePointsRef.current;
+      const prev = pts[pts.length - 1];
+      if (!prev || Math.hypot(lx - prev.x, ly - prev.y) >= 3) {
+        pts.push({ x: lx, y: ly });
+        const tileImg = getCachedPatternImage(patternBrush.imageDataUrl);
+        if (tileImg && patternBeforeCanvasRef.current) {
+          const ctx = strokeTarget.canvas.getContext('2d');
+          if (ctx) {
+            ctx.clearRect(0, 0, strokeTarget.canvas.width, strokeTarget.canvas.height);
+            ctx.drawImage(patternBeforeCanvasRef.current, 0, 0);
+            const avgScale = Math.max(
+              0.05,
+              (Math.abs(strokeTarget.scaleX) + Math.abs(strokeTarget.scaleY)) / 2
+            );
+            renderPatternAlongPolyline(
+              ctx,
+              tileImg,
+              pts,
+              { ...patternBrush, size: patternBrush.size / avgScale },
+              false
+            );
+          }
+          if (compositeRef.current) {
+            const layersToDraw = page.layers.some((l) => l.id === strokeTarget.id)
+              ? page.layers
+              : [...page.layers, strokeTarget];
+            renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
+          }
+        }
       }
       st.lastX = x;
       st.lastY = y;
@@ -1393,7 +2006,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    // 7b. Vector Pen Drawing handles (normal drag or Ctrl+D Curve Pull Mode)
+    // 7b. Vector Pen Drawing & Post-Drawing Corner/Handle Dragging
     if (st.kind === 'vector-pen-drag-handle' || st.kind === 'vector-pen-pull-node') {
       onChangeVectorPenPoints((prev) => {
         if (prev.length === 0) return prev;
@@ -1421,6 +2034,59 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
+    if (st.kind === 'vector-pen-move-node') {
+      const idx = st.activeNodeIdx ?? -1;
+      onChangeVectorPenPoints((prev) => {
+        if (idx < 0 || idx >= prev.length) return prev;
+        const next = [...prev];
+        const pt = next[idx];
+        const dx = x - pt.x;
+        const dy = y - pt.y;
+        next[idx] = {
+          ...pt,
+          x,
+          y,
+          inX: pt.inX + dx,
+          inY: pt.inY + dy,
+          outX: pt.outX + dx,
+          outY: pt.outY + dy,
+        };
+        return next;
+      });
+      return;
+    }
+
+    if (st.kind === 'vector-pen-move-handle-out' || st.kind === 'vector-pen-move-handle-in') {
+      const idx = st.activeNodeIdx ?? -1;
+      const mirror = !e.altKey;
+      onChangeVectorPenPoints((prev) => {
+        if (idx < 0 || idx >= prev.length) return prev;
+        const next = [...prev];
+        const pt = next[idx];
+        if (st.kind === 'vector-pen-move-handle-out') {
+          const dx = x - pt.x;
+          const dy = y - pt.y;
+          next[idx] = {
+            ...pt,
+            outX: x,
+            outY: y,
+            ...(mirror ? { inX: pt.x - dx, inY: pt.y - dy } : {}),
+          };
+        } else {
+          const dx = x - pt.x;
+          const dy = y - pt.y;
+          next[idx] = {
+            ...pt,
+            inX: x,
+            inY: y,
+            ...(mirror ? { outX: pt.x - dx, outY: pt.y - dy } : {}),
+          };
+        }
+        return next;
+      });
+      return;
+    }
+
     // 8. Rectangular Crop
     if (st.kind === 'crop-rect') {
       const rx = Math.min(st.startX, x);
@@ -1436,9 +2102,21 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
 
-    // 9. Line Slice or Split-Line Selection preview
+    // 9. Line Slice or Split-Line Selection preview (Hold Shift for crisp 0°/45°/90° straight line!)
     if (st.kind === 'slice-line' || st.kind === 'select-split-line') {
-      setSliceLine({ p1: { x: st.startX, y: st.startY }, p2: { x, y } });
+      let tx = x;
+      let ty = y;
+      if (shift) {
+        const dx = x - st.startX;
+        const dy = y - st.startY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 2) {
+          const snappedAngle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+          tx = st.startX + Math.cos(snappedAngle) * dist;
+          ty = st.startY + Math.sin(snappedAngle) * dist;
+        }
+      }
+      setSliceLine({ p1: { x: st.startX, y: st.startY }, p2: { x: tx, y: ty } });
       return;
     }
 
@@ -1460,10 +2138,41 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     activePointerIdRef.current = null;
     if (!st.active) return;
 
-    if (st.kind === 'move-layer' || st.kind === 'resize-layer') {
+    if (st.kind === 'vector-pen-move-node') {
+      // If user dragged an endpoint of an open path (>= 3 pts) onto the opposite endpoint, snap-weld & auto-close into a filled shape!
+      const movedIdx = st.activeNodeIdx ?? -1;
+      if (
+        !vectorPen.closed &&
+        vectorPenPoints.length >= 3 &&
+        (movedIdx === 0 || movedIdx === vectorPenPoints.length - 1)
+      ) {
+        const first = vectorPenPoints[0];
+        const last = vectorPenPoints[vectorPenPoints.length - 1];
+        if (Math.hypot(first.x - last.x, first.y - last.y) <= 13 / zoom) {
+          const mx = (first.x + last.x) / 2;
+          const my = (first.y + last.y) / 2;
+          onChangeVectorPenPoints((prev) => {
+            if (prev.length < 3) return prev;
+            const weldedFirst: BezierPoint = {
+              ...prev[0],
+              x: mx,
+              y: my,
+              inX: mx + (prev[prev.length - 1].inX - prev[prev.length - 1].x),
+              inY: my + (prev[prev.length - 1].inY - prev[prev.length - 1].y),
+              outX: mx + (prev[0].outX - prev[0].x),
+              outY: my + (prev[0].outY - prev[0].y),
+            };
+            return [weldedFirst, ...prev.slice(1, -1)];
+          });
+          onChangeVectorPen({ closed: true });
+          onSelectVectorPointIdx?.(0);
+        }
+      }
+    } else if (st.kind === 'move-layer' || st.kind === 'resize-layer') {
       setSnapGuides([]);
       onCommitLayerMutation('Transform Layer');
     } else if (st.kind === 'brush') {
+      activeStrokeLayerRef.current = null;
       cloneSnapshotRef.current = null;
       if (cloneSettings.sourcePoint) {
         setCloneLiveSource(cloneSettings.sourcePoint);
@@ -1479,6 +2188,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           ? 'Clone Stamp Stroke'
           : 'Brush Stroke'
       );
+    } else if (st.kind === 'pattern-brush') {
+      activeStrokeLayerRef.current = null;
+      patternBeforeCanvasRef.current = null;
+      patternStrokePointsRef.current = [];
+      onCommitLayerMutation('فرشاة النمط');
     } else if (st.kind === 'lasso') {
       if (lassoPoints.length >= 3) {
         const polyMask = createPolygonSelectionMask(
@@ -1691,6 +2405,55 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   );
   const vectorPenPullActive = Boolean(dupChordArmed || vectorPen.pullMode);
 
+  // Collect all other visible committed vector layers when Point Join/Merge Mode is active
+  const otherVectorLayersOverlay = (() => {
+    if (activeTool !== 'vector-pen' || !vectorPen.joinPointsMode) return [];
+    const list: { layerId: string; pathD: string; points: BezierPoint[] }[] = [];
+    for (const l of page.layers) {
+      if (
+        l.type !== 'raster' ||
+        !l.visible ||
+        l.id === editingVectorLayerId ||
+        !l.vectorStrokeMeta?.bezierPoints ||
+        l.vectorStrokeMeta.bezierPoints.length < 2
+      ) {
+        continue;
+      }
+      const sx = l.scaleX || 1;
+      const sy = l.scaleY || 1;
+      const ox = l.x || 0;
+      const oy = l.y || 0;
+      const pts: BezierPoint[] = l.vectorStrokeMeta.bezierPoints.map((pt) => ({
+        ...pt,
+        x: ox + pt.x * sx,
+        y: oy + pt.y * sy,
+        inX: ox + pt.inX * sx,
+        inY: oy + pt.inY * sy,
+        outX: ox + pt.outX * sx,
+        outY: oy + pt.outY * sy,
+      }));
+      const st = l.vectorStrokeMeta.vectorPenSettings;
+      const pathD = buildVectorPenSvgPath(
+        pts,
+        Boolean(st?.closed),
+        st?.cornerStyle ?? 'sharp',
+        st?.cornerRadius ?? 0
+      );
+      list.push({ layerId: l.id, pathD, points: pts });
+    }
+    return list;
+  })();
+
+  const resolveJoinPointCoords = (ref: VectorPointRef): { x: number; y: number } | null => {
+    if (ref.source === 'live') {
+      const pt = vectorPenPoints[ref.pointIdx];
+      return pt ? { x: pt.x, y: pt.y } : null;
+    }
+    const found = otherVectorLayersOverlay.find((item) => item.layerId === ref.layerId);
+    const pt = found?.points[ref.pointIdx];
+    return pt ? { x: pt.x, y: pt.y } : null;
+  };
+
   const cursorClass =
     activeTool === 'move'
       ? 'cursor-move'
@@ -1704,6 +2467,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   return (
     <div
       ref={stageRef}
+      onPointerDownCapture={handleStagePointerDownCapture}
+      onPointerMoveCapture={handleStagePointerMoveCapture}
+      onPointerUpCapture={handleStagePointerUpCapture}
+      onPointerCancelCapture={handleStagePointerUpCapture}
       onPointerDown={handleStagePointerDown}
       onDragOver={(e) => {
         e.preventDefault();
@@ -1718,8 +2485,59 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onUploadImage(file);
         }
       }}
-      className="flex-1 min-w-0 min-h-0 bg-[var(--studio-bg)] relative overflow-auto flex flex-col items-center justify-center p-3 md:p-6"
+      className="flex-1 min-w-0 min-h-0 bg-[var(--studio-bg)] relative overflow-hidden flex flex-col items-center justify-center p-3 md:p-6 touch-none"
     >
+      {/* Minimal Left Pinky-Rest Anchor Pad (Icon-Only) */}
+      <div
+        data-pinky-pad="left"
+        title="استناد يسار (⇄)"
+        className={`absolute left-1 bottom-10 z-30 px-1.5 py-1.5 rounded-md border touch-none select-none cursor-grab flex items-center justify-center transition-colors ${
+          pinkyNavState.active && pinkyNavState.side === 'left'
+            ? 'bg-[var(--studio-accent)] border-white/40 text-white shadow'
+            : 'bg-black/30 hover:bg-black/45 border-white/15 text-white/70'
+        }`}
+      >
+        <span className="font-bold leading-none">⇄</span>
+      </div>
+
+      {/* Minimal Right Pinky-Rest Anchor Pad (Icon-Only) */}
+      <div
+        data-pinky-pad="right"
+        title="استناد يمين (⇅🔍)"
+        className={`absolute right-1 bottom-10 z-30 px-1.5 py-1.5 rounded-md border touch-none select-none cursor-grab flex items-center justify-center transition-colors ${
+          pinkyNavState.active && pinkyNavState.side === 'right'
+            ? 'bg-[var(--studio-accent)] border-white/40 text-white shadow'
+            : 'bg-black/30 hover:bg-black/45 border-white/15 text-white/70'
+        }`}
+      >
+        <span className="font-bold leading-none">⇅</span>
+      </div>
+
+      {/* Minimal Pan/Zoom Reset Pill (shown only while panned/zoomed) */}
+      {(pinkyNavState.active || panOffset.x !== 0 || panOffset.y !== 0) && (
+        <div
+          dir="ltr"
+          className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#141519]/90 border border-white/15 text-white shadow"
+        >
+          <span className="font-mono text-white/80">
+            {pinkyNavState.side === 'left' ? '⇄ ' : pinkyNavState.side === 'right' ? '⇅ ' : ''}
+            {Math.round(zoom * 100)}%
+          </span>
+          {(panOffset.x !== 0 || panOffset.y !== 0 || Math.abs(zoom - 1) > 0.02) && (
+            <button
+              type="button"
+              onClick={() => {
+                setPanOffset({ x: 0, y: 0 });
+                setZoom(1);
+              }}
+              className="px-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold cursor-pointer"
+            >
+              100%
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Drag-and-drop file indicator */}
       {isDragOverFile && (
         <div className="absolute inset-4 z-40 rounded-xl border-2 border-dashed border-[#38bdf8] bg-[#0f172a]/70 flex items-center justify-center text-sm font-semibold text-white pointer-events-none">
@@ -1727,12 +2545,14 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Artboard Container (clean edge, no drop shadow) */}
+      {/* Artboard Container (clean edge, hardware-accelerated pan transform) */}
       <div
         className="relative checkerboard-bg ring-1 ring-black/15 shrink-0"
         style={{
           width: `${Math.round(page.width * zoom)}px`,
           height: `${Math.round(page.height * zoom)}px`,
+          transform: `translate3d(${Math.round(panOffset.x)}px, ${Math.round(panOffset.y)}px, 0)`,
+          willChange: 'transform',
         }}
       >
         {/* Main Composite Canvas */}
@@ -1744,12 +2564,124 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
+          onDoubleClick={() => {
+            if (
+              activeTool === 'move' &&
+              activeLayer &&
+              activeLayer.type === 'raster' &&
+              activeLayer.vectorStrokeMeta?.bezierPoints &&
+              activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+            ) {
+              onRequestEditActiveVectorLayer?.();
+            }
+          }}
           onPointerLeave={() => {
             setCursorPos(null);
             setEyedropperPreviewHex(null);
           }}
           className={`w-full h-full block touch-none ${cursorClass}`}
         />
+
+        {/* Compact Floating Vector Corner-Edit & Point Join/Merge Bar */}
+        {(vectorPenPoints.length > 0 || (activeTool === 'vector-pen' && vectorPen.joinPointsMode)) && (
+          <div
+            dir="rtl"
+            data-preserve-size="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute -top-9 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1 px-2 py-1 rounded-full bg-[var(--studio-surface)]/95 border border-[var(--studio-border)] shadow-lg backdrop-blur-xs whitespace-nowrap"
+          >
+            <button
+              type="button"
+              onClick={() =>
+                onChangeVectorPen({
+                  editCornersMode: false,
+                  pullMode: false,
+                  joinPointsMode: false,
+                })
+              }
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${
+                !vectorPen.editCornersMode && !vectorPen.joinPointsMode
+                  ? 'bg-[var(--studio-accent)] text-white'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+              }`}
+            >
+              رسم نقاط
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeVectorPen({
+                  editCornersMode: true,
+                  pullMode: false,
+                  joinPointsMode: false,
+                })
+              }
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${
+                vectorPen.editCornersMode && !vectorPen.joinPointsMode
+                  ? 'bg-[var(--studio-accent)] text-white'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+              }`}
+            >
+              تحرير الزوايا
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeJoinPointSelection?.([]);
+                onChangeVectorPen({
+                  joinPointsMode: !vectorPen.joinPointsMode,
+                  editCornersMode: false,
+                  pullMode: false,
+                });
+              }}
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold cursor-pointer transition-colors ${
+                vectorPen.joinPointsMode
+                  ? 'bg-amber-500 text-black'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+              }`}
+            >
+              دمج/توصيل ({joinPointSelection.length}/2)
+            </button>
+            {vectorPen.joinPointsMode &&
+              joinPointSelection.length === 2 &&
+              onExecuteJoinOrMergePoints && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onExecuteJoinOrMergePoints('connect')}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0084ff] hover:bg-[#0070dd] text-white cursor-pointer"
+                  >
+                    توصيل بخط
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onExecuteJoinOrMergePoints('merge')}
+                    className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+                  >
+                    دمج النقطتين
+                  </button>
+                </>
+              )}
+            {vectorPenPoints.length >= 2 && onCommitVectorPen && (
+              <button
+                type="button"
+                onClick={onCommitVectorPen}
+                className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+              >
+                {editingVectorLayerId ? 'حفظ التعديل ✓' : 'تثبيت ✓'}
+              </button>
+            )}
+            {onClearVectorPen && (
+              <button
+                type="button"
+                onClick={onClearVectorPen}
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-bold text-rose-500 hover:bg-rose-500/15 cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Live Eyedropper Color Swatch Loupe */}
         {activeTool === 'eyedropper' && cursorPos && eyedropperPreviewHex && (
@@ -1915,43 +2847,46 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                   <circle
                     cx={pt.inX}
                     cy={pt.inY}
-                    r={3.5 / zoom}
+                    r={2 / zoom}
                     fill="#f472b6"
                     stroke="#0f172a"
-                    strokeWidth={1 / zoom}
+                    strokeWidth={0.8 / zoom}
                   />
                   <circle
                     cx={pt.outX}
                     cy={pt.outY}
-                    r={3.5 / zoom}
+                    r={2 / zoom}
                     fill="#f472b6"
                     stroke="#0f172a"
-                    strokeWidth={1 / zoom}
+                    strokeWidth={0.8 / zoom}
                   />
                   <rect
-                    x={pt.x - 4 / zoom}
-                    y={pt.y - 4 / zoom}
-                    width={8 / zoom}
-                    height={8 / zoom}
+                    x={pt.x - 2 / zoom}
+                    y={pt.y - 2 / zoom}
+                    width={4 / zoom}
+                    height={4 / zoom}
                     fill={idx === 0 ? '#38bdf8' : '#ffffff'}
                     stroke="#0f172a"
-                    strokeWidth={1.2 / zoom}
+                    strokeWidth={0.8 / zoom}
                   />
                 </g>
               ))}
             </g>
           )}
 
-          {/* Live Vector Pen Drawing Overlay (4 Corner Types + Ctrl+D Pull Mode Handles) */}
+          {/* Live Vector Pen Drawing & Corner Editing Overlay (Dedicated Colors + Draggable Corners & Handles) */}
           {vectorPenPoints.length > 0 && (
             <g>
               {vectorPenPathD && (
                 <path
                   d={vectorPenPathD}
-                  fill={vectorPen.fillEnabled ? activeColorHex : 'none'}
-                  fillOpacity={vectorPen.fillEnabled ? 0.5 : 0}
-                  stroke={vectorPen.strokeEnabled ? activeColorHex : '#0084ff'}
-                  strokeWidth={Math.max(1.5 / zoom, vectorPen.strokeEnabled ? vectorPen.strokeWidth : 1.8 / zoom)}
+                  fill={vectorPen.fillEnabled ? vectorPen.fillColor || activeColorHex : 'none'}
+                  fillOpacity={vectorPen.fillEnabled ? 0.72 : 0}
+                  stroke={vectorPen.strokeEnabled ? vectorPen.strokeColor || activeColorHex : '#0084ff'}
+                  strokeWidth={Math.max(
+                    1.5 / zoom,
+                    vectorPen.strokeEnabled ? vectorPen.strokeWidth : 1.8 / zoom
+                  )}
                   strokeLinejoin={
                     vectorPen.cornerStyle === 'round'
                       ? 'round'
@@ -1964,24 +2899,43 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
               )}
 
               {/* Subtle live rubber-band guide to cursor when placing points */}
-              {activeTool === 'vector-pen' && !vectorPen.closed && !vectorPenPullActive && cursorPos && (
-                <line
-                  x1={vectorPenPoints[vectorPenPoints.length - 1].x}
-                  y1={vectorPenPoints[vectorPenPoints.length - 1].y}
-                  x2={cursorPos.x}
-                  y2={cursorPos.y}
-                  stroke="#0084ff"
-                  strokeOpacity={0.65}
-                  strokeWidth={1.2 / zoom}
-                  strokeDasharray={`${5 / zoom} ${4 / zoom}`}
-                />
-              )}
+              {activeTool === 'vector-pen' &&
+                !vectorPen.closed &&
+                !vectorPenPullActive &&
+                !vectorPen.editCornersMode &&
+                cursorPos && (
+                  <line
+                    x1={vectorPenPoints[vectorPenPoints.length - 1].x}
+                    y1={vectorPenPoints[vectorPenPoints.length - 1].y}
+                    x2={cursorPos.x}
+                    y2={cursorPos.y}
+                    stroke="#0084ff"
+                    strokeOpacity={0.65}
+                    strokeWidth={1.2 / zoom}
+                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                  />
+                )}
 
               {vectorPenPoints.map((pt, idx) => {
+                const isSelectedNode = selectedVectorPointIdx === idx;
+                const joinIdx = joinPointSelection.findIndex(
+                  (r) => r.source === 'live' && r.pointIdx === idx
+                );
                 const hasHandles =
                   Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 1.5 ||
                   Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 1.5;
-                const accent = vectorPenPullActive ? '#f59e0b' : '#0084ff';
+                const accent =
+                  joinIdx === 0
+                    ? '#0084ff'
+                    : joinIdx === 1
+                    ? '#f59e0b'
+                    : vectorPenPullActive
+                    ? '#f59e0b'
+                    : vectorPen.editCornersMode
+                    ? '#10b981'
+                    : '#0084ff';
+                const nodeSize = (isSelectedNode || joinIdx !== -1 ? 5 : 4.2) / zoom;
+                const localCornerStyle = pt.cornerStyle ?? vectorPen.cornerStyle;
                 return (
                   <g key={idx}>
                     {hasHandles && (
@@ -1992,39 +2946,133 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
                           x2={pt.outX}
                           y2={pt.outY}
                           stroke={accent}
-                          strokeWidth={1.3 / zoom}
+                          strokeWidth={1 / zoom}
                         />
                         <circle
                           cx={pt.inX}
                           cy={pt.inY}
-                          r={3.8 / zoom}
+                          r={2.4 / zoom}
                           fill={accent}
-                          stroke="#0f172a"
-                          strokeWidth={1 / zoom}
+                          stroke="#ffffff"
+                          strokeWidth={0.8 / zoom}
                         />
                         <circle
                           cx={pt.outX}
                           cy={pt.outY}
-                          r={3.8 / zoom}
+                          r={2.4 / zoom}
                           fill={accent}
-                          stroke="#0f172a"
-                          strokeWidth={1 / zoom}
+                          stroke="#ffffff"
+                          strokeWidth={0.8 / zoom}
                         />
                       </>
                     )}
+                    {(isSelectedNode || joinIdx !== -1) && (
+                      <circle
+                        cx={pt.x}
+                        cy={pt.y}
+                        r={5 / zoom}
+                        fill="none"
+                        stroke={accent}
+                        strokeWidth={1.2 / zoom}
+                        strokeDasharray={`${2.5 / zoom} ${1.8 / zoom}`}
+                      />
+                    )}
                     <rect
-                      x={pt.x - 4.2 / zoom}
-                      y={pt.y - 4.2 / zoom}
-                      width={8.4 / zoom}
-                      height={8.4 / zoom}
-                      rx={vectorPen.cornerStyle === 'round' ? 2 / zoom : 0}
-                      fill={idx === 0 ? accent : '#ffffff'}
+                      x={pt.x - nodeSize / 2}
+                      y={pt.y - nodeSize / 2}
+                      width={nodeSize}
+                      height={nodeSize}
+                      rx={localCornerStyle === 'round' ? 1.2 / zoom : 0}
+                      fill={
+                        joinIdx !== -1
+                          ? accent
+                          : isSelectedNode
+                          ? accent
+                          : idx === 0
+                          ? accent
+                          : '#ffffff'
+                      }
                       stroke="#0f172a"
-                      strokeWidth={1.3 / zoom}
+                      strokeWidth={0.9 / zoom}
                     />
                   </g>
                 );
               })}
+            </g>
+          )}
+
+          {/* Cross-Shape Point Join/Merge Overlay: shows clickable anchor squares on ALL visible vector layers */}
+          {activeTool === 'vector-pen' && vectorPen.joinPointsMode && (
+            <g>
+              {otherVectorLayersOverlay.map((item) => (
+                <g key={item.layerId}>
+                  <path
+                    d={item.pathD}
+                    fill="none"
+                    stroke="#0ea5e9"
+                    strokeOpacity={0.75}
+                    strokeWidth={1.2 / zoom}
+                    strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                  />
+                  {item.points.map((pt, idx) => {
+                    const joinIdx = joinPointSelection.findIndex(
+                      (r) => r.source === 'layer' && r.layerId === item.layerId && r.pointIdx === idx
+                    );
+                    const sz = (joinIdx !== -1 ? 5.2 : 4.2) / zoom;
+                    const ringColor = joinIdx === 0 ? '#0084ff' : '#f59e0b';
+                    return (
+                      <g key={idx}>
+                        {joinIdx !== -1 && (
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={5.5 / zoom}
+                            fill="none"
+                            stroke={ringColor}
+                            strokeWidth={1.3 / zoom}
+                          />
+                        )}
+                        <rect
+                          x={pt.x - sz / 2}
+                          y={pt.y - sz / 2}
+                          width={sz}
+                          height={sz}
+                          fill={joinIdx !== -1 ? ringColor : '#ffffff'}
+                          stroke="#0f172a"
+                          strokeWidth={0.9 / zoom}
+                        />
+                      </g>
+                    );
+                  })}
+                </g>
+              ))}
+              {joinPointSelection.length === 2 &&
+                (() => {
+                  const cA = resolveJoinPointCoords(joinPointSelection[0]);
+                  const cB = resolveJoinPointCoords(joinPointSelection[1]);
+                  if (!cA || !cB) return null;
+                  return (
+                    <g>
+                      <line
+                        x1={cA.x}
+                        y1={cA.y}
+                        x2={cB.x}
+                        y2={cB.y}
+                        stroke="#f59e0b"
+                        strokeWidth={1.8 / zoom}
+                        strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+                      />
+                      <circle
+                        cx={(cA.x + cB.x) / 2}
+                        cy={(cA.y + cB.y) / 2}
+                        r={3 / zoom}
+                        fill="#f59e0b"
+                        stroke="#ffffff"
+                        strokeWidth={0.9 / zoom}
+                      />
+                    </g>
+                  );
+                })()}
             </g>
           )}
 
@@ -2242,10 +3290,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
             ).map((h) => (
               <div
                 key={h.id}
+                data-preserve-size="true"
                 onPointerDown={(e) => startResizeHandle(h.id, e)}
                 onContextMenu={(e) => e.preventDefault()}
                 title="Drag to scale (Hold Shift to lock aspect ratio)"
-                className="absolute w-3.5 h-3.5 bg-white border-2 border-[#1b6d96] rounded-[2px] -translate-x-1/2 -translate-y-1/2 shadow touch-none"
+                className="absolute w-[7px] h-[7px] bg-white border border-[#1b6d96] rounded-[1px] -translate-x-1/2 -translate-y-1/2 shadow-xs touch-none"
                 style={{
                   left: `${h.left * zoom}px`,
                   top: `${h.top * zoom}px`,
@@ -2260,11 +3309,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       {/* Floating Dual Radial Pie Menus Overlay (rendered after artboard so wheels freely overlay shapes & handles) */}
       {radialMenusSlot}
 
-      {/* Quiet Floating Canvas Hint & Mobile Zoom Controls */}
-      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between pointer-events-none">
-        <div className="hidden sm:block text-[11px] text-[var(--studio-text)] bg-[var(--studio-panel)]/92 border border-[var(--studio-border)] rounded px-2.5 py-1 backdrop-blur-sm max-w-[65%] truncate">
-          {statusHint}
-        </div>
+      {/* Mobile Zoom Controls only — all instructions moved cleanly to ! () modal */}
+      <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-end pointer-events-none">
+        {statusHint ? null : null}
         <div
           className={`${
             onChangeZoom ? 'md:hidden' : ''

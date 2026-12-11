@@ -2,7 +2,7 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Tajawal", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -35,6 +35,11 @@
   --studio-keycap-border: #585d66;
   --studio-keycap-shadow: #141619;
   --studio-keycap-text: #f4f4f5;
+  /* Global Compact UI Density Controls (defaults: 10px text, 10px icons, 12px buttons, 12px lines) */
+  --ui-text-px: 10px;
+  --ui-icon-px: 10px;
+  --ui-btn-h: 12px;
+  --ui-line-h: 12px;
 }
 
 /* =========================================================
@@ -119,18 +124,59 @@
   }
 }
 
-/* Global App Font Scaling for all arbitrary pixel text utilities (A / A controls in File menu) */
-.text-\[6px\] { font-size: calc(6px * var(--ui-font-scale, 1)) !important; }
-.text-\[7px\] { font-size: calc(7px * var(--ui-font-scale, 1)) !important; }
-.text-\[8px\] { font-size: calc(8px * var(--ui-font-scale, 1)) !important; }
-.text-\[8\.5px\] { font-size: calc(8.5px * var(--ui-font-scale, 1)) !important; }
-.text-\[9px\] { font-size: calc(9px * var(--ui-font-scale, 1)) !important; }
-.text-\[9\.5px\] { font-size: calc(9.5px * var(--ui-font-scale, 1)) !important; }
-.text-\[10px\] { font-size: calc(10px * var(--ui-font-scale, 1)) !important; }
-.text-\[10\.5px\] { font-size: calc(10.5px * var(--ui-font-scale, 1)) !important; }
-.text-\[11px\] { font-size: calc(11px * var(--ui-font-scale, 1)) !important; }
-.text-\[12px\] { font-size: calc(12px * var(--ui-font-scale, 1)) !important; }
-.text-\[13px\] { font-size: calc(13px * var(--ui-font-scale, 1)) !important; }
+/* Global App Font Scaling & Compact Density (10px text, 10px icons, 12px buttons, 12px line-height)
+   Strictly exempts the 3D Mechanical Keyboard (.keyboard-deck, .studio-keycap, .studio-keycap-dark) */
+#root,
+#root :where(div, span, p, label, a, li, th, td, h1, h2, h3, h4, h5, h6, button, input, select, textarea, option):not(.keyboard-deck):not(.keyboard-deck *):not(.studio-keycap):not(.studio-keycap-dark):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  font-size: calc(var(--ui-text-px, 10px) * var(--ui-font-scale, 1));
+  line-height: var(--ui-line-h, 12px);
+}
+
+/* Override arbitrary Tailwind text-[*] classes outside the keyboard so user text-size slider governs everything */
+#root :where(.text-\[6px\], .text-\[7px\], .text-\[8px\], .text-\[8\.5px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11px\], .text-\[12px\], .text-\[13px\], .text-xs, .text-sm, .text-base):not(.keyboard-deck):not(.keyboard-deck *):not(.studio-keycap):not(.studio-keycap-dark):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  font-size: calc(var(--ui-text-px, 10px) * var(--ui-font-scale, 1)) !important;
+  line-height: var(--ui-line-h, 12px) !important;
+}
+
+/* Global Icon Height & Width (10px default, user-adjustable) — exempting 3D keyboard & canvas SVGs */
+#root svg.lucide:not(.keyboard-deck *):not(.studio-keycap *):not(.studio-keycap-dark *):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  width: var(--ui-icon-px, 10px) !important;
+  height: var(--ui-icon-px, 10px) !important;
+  min-width: var(--ui-icon-px, 10px);
+  min-height: var(--ui-icon-px, 10px);
+}
+
+/* Global Button Height (12px default, user-adjustable) — exempting 3D keyboard & multi-row visual swatches */
+#root button:not(.keyboard-deck *):not(.studio-keycap):not(.studio-keycap-dark):not([data-preserve-size="true"]):not([data-preserve-size="true"] *):not(.flex-col) {
+  height: var(--ui-btn-h, 12px) !important;
+  min-height: var(--ui-btn-h, 12px) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: var(--ui-line-h, 12px) !important;
+}
+
+#root button.flex-col:not(.keyboard-deck *):not(.studio-keycap):not(.studio-keycap-dark):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  min-height: calc(var(--ui-btn-h, 12px) + var(--ui-icon-px, 10px)) !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  line-height: var(--ui-line-h, 12px) !important;
+}
+
+/* Header adapts smoothly to user button height without clipping */
+#root header {
+  height: auto !important;
+  min-height: calc(var(--ui-btn-h, 12px) + 12px) !important;
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+/* Compact text/number inputs & selects follow button/line height smoothly */
+#root :where(input[type="text"], input[type="number"], select):not(.keyboard-deck *):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  min-height: var(--ui-btn-h, 12px);
+  line-height: var(--ui-line-h, 12px);
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
 
 /* Touch-friendly draggable panel resizers (Left / Right / Bottom bars) */
 .panel-resizer-x {
@@ -286,11 +332,11 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
 .keyboard-tray {
   background: linear-gradient(180deg, #15171a 0%, #1b1d21 100%);
   border: 1px solid #111215;
-  border-radius: 10px;
-  padding: 7px 6px 9px;
+  border-radius: 7px;
+  padding: 3px 3px 4px;
   touch-action: none;
   box-shadow:
-    inset 0 3px 8px rgba(0, 0, 0, 0.75),
+    inset 0 2px 5px rgba(0, 0, 0, 0.72),
     inset 0 -1px 0 rgba(255, 255, 255, 0.06),
     0 1px 0 rgba(255, 255, 255, 0.06);
 }
@@ -298,7 +344,7 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
 .studio-keycap,
 .studio-keycap-dark {
   position: relative;
-  border-radius: 7px;
+  border-radius: 5px;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -318,8 +364,8 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
 .studio-keycap-dark::after {
   content: "";
   position: absolute;
-  inset: 2px 3px 4px 3px;
-  border-radius: 5px;
+  inset: 1.5px 2px 3px 2px;
+  border-radius: 4px;
   pointer-events: none;
   background: radial-gradient(
     ellipse 85% 65% at 50% 35%,
@@ -328,37 +374,37 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
   );
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.14),
-    inset 0 -1.5px 2px rgba(0, 0, 0, 0.35);
+    inset 0 -1px 1.5px rgba(0, 0, 0, 0.35);
 }
 
 .studio-keycap {
   background: linear-gradient(180deg, #4b5059 0%, #363a42 52%, #292c33 100%);
   border-top: 1px solid #676d78;
-  border-left: 2px solid #30343b;
-  border-right: 2px solid #262930;
-  border-bottom: 5px solid #17191d;
+  border-left: 1.5px solid #30343b;
+  border-right: 1.5px solid #262930;
+  border-bottom: 3px solid #17191d;
   color: #f4f5f7;
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.65);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.45),
-    0 5px 7px rgba(0, 0, 0, 0.72),
-    0 2px 0 #0d0e11;
+    inset 0 -1.5px 2px rgba(0, 0, 0, 0.45),
+    0 3px 5px rgba(0, 0, 0, 0.7),
+    0 1.5px 0 #0d0e11;
 }
 
 .studio-keycap-dark {
   background: linear-gradient(180deg, #2d2f35 0%, #1d1f23 55%, #141518 100%);
   border-top: 1px solid #484c55;
-  border-left: 2px solid #1c1e22;
-  border-right: 2px solid #15161a;
-  border-bottom: 5px solid #090a0c;
+  border-left: 1.5px solid #1c1e22;
+  border-right: 1.5px solid #15161a;
+  border-bottom: 3px solid #090a0c;
   color: #f4f5f7;
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.8);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.16),
-    inset 0 -2px 3px rgba(0, 0, 0, 0.55),
-    0 5px 7px rgba(0, 0, 0, 0.78),
-    0 2px 0 #050507;
+    inset 0 -1.5px 2px rgba(0, 0, 0, 0.55),
+    0 3px 5px rgba(0, 0, 0, 0.76),
+    0 1.5px 0 #050507;
 }
 
 .studio-keycap:hover,
@@ -370,12 +416,12 @@ input[type="range"].studio-slider::-webkit-slider-thumb:hover {
 .studio-keycap.is-active,
 .studio-keycap-dark:active,
 .studio-keycap-dark.is-active {
-  transform: translateY(3.5px);
-  border-bottom-width: 1.5px;
+  transform: translateY(2px);
+  border-bottom-width: 1px;
   border-top-color: #c8a96a;
   color: #ffffff;
   box-shadow:
-    inset 0 2px 4px rgba(0, 0, 0, 0.65),
+    inset 0 2px 3px rgba(0, 0, 0, 0.65),
     0 1px 2px rgba(0, 0, 0, 0.8),
     0 0 0 1px rgba(200, 169, 106, 0.35);
 }

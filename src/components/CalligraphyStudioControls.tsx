@@ -2,6 +2,8 @@ import React, { useCallback, useRef, useState } from 'react';
 import {
   BrushSettings,
   CalligraphyBrushId,
+  PatternBrushSettings,
+  ShapeBooleanOp,
   VectorCornerStyle,
   VectorPenSettings,
 } from '../types/editor';
@@ -12,21 +14,27 @@ import {
 } from '../utils/calligraphyVector';
 import { VectorizeResult } from '../utils/imageToVector';
 import { ImageToVectorStudio } from './ImageToVectorStudio';
+import { PatternBrushStudio } from './PatternBrushStudio';
 import { Revolve3DSvgStudio } from './Revolve3DSvgStudio';
 import { ProceduralVectorTextureConfig } from '../utils/proceduralVectorTextures';
 import { ProfilePoint2D } from '../utils/revolve3DSvg';
 import {
   Box,
   Check,
+  Combine,
   Download,
   Image as ImageIcon,
+  Link2,
   Magnet,
   PenTool,
+  Repeat,
   RotateCcw,
   RotateCw,
+  Scissors,
   Shapes,
   Sparkles,
   Spline,
+  SplitSquareHorizontal,
   Trash2,
   Undo2,
 } from 'lucide-react';
@@ -52,10 +60,44 @@ interface CalligraphyStudioControlsProps {
   onClearVectorPen?: () => void;
   onCommitVectorPen?: () => void;
   onDownloadVectorPenSvg?: () => void;
-  // Image-to-Vector + Smart Polygon Reduction props
+  canEditActiveVectorCorners?: boolean;
+  onEditVectorCorners?: () => void;
+  editingVectorLayerId?: string | null;
+  selectedVectorPointIdx?: number | null;
+  selectedVectorCornerStyle?: VectorCornerStyle;
+  selectedVectorCornerRadius?: number;
+  onUpdateSelectedVectorCorner?: (patch: {
+    cornerStyle?: VectorCornerStyle;
+    cornerRadius?: number;
+  }) => void;
+  onToggleSelectedCornerSmooth?: () => void;
+  onDeleteSelectedVectorPoint?: () => void;
+  // Cross-Shape Point Join / Merge + Shape Boolean Cut/Divide & Straight-Line Split
+  onToggleJoinPointsMode?: () => void;
+  joinPointSelectionCount?: number;
+  onExecuteJoinOrMergePoints?: (mode: 'connect' | 'merge') => void;
+  onClearJoinPointSelection?: () => void;
+  onShapeBooleanOp?: (op: ShapeBooleanOp, targetLayerId?: string) => void;
+  onActivateStraightLineSplit?: () => void;
+  isStraightLineSplitActive?: boolean;
+  availableShapeLayers?: { id: string; name: string }[];
+  // Image-to-Vector + Smart Polygon Reduction + Gradient Vectorizer props
   activeColorHex?: string;
   onCaptureActiveLayerCanvas?: () => HTMLCanvasElement | null;
-  onInsertVectorizedSvg?: (result: VectorizeResult, label: string) => void;
+  onInsertVectorizedSvg?: (
+    result: VectorizeResult,
+    label: string,
+    separateLayers?: boolean
+  ) => void;
+  // Pattern Brush & Pattern Path props
+  patternBrush?: PatternBrushSettings;
+  onChangePatternBrush?: (patch: Partial<PatternBrushSettings>) => void;
+  isPatternBrushActive?: boolean;
+  onActivatePatternBrush?: () => void;
+  onDrawNewPatternPath?: () => void;
+  onApplyPatternToPath?: () => void;
+  canApplyPatternToPath?: boolean;
+  onCaptureActiveLayerAsPattern?: () => void;
   // 3D Revolve SVG props
   proceduralTexture?: ProceduralVectorTextureConfig;
   onChangeProceduralTexture?: (next: ProceduralVectorTextureConfig) => void;
@@ -63,7 +105,7 @@ interface CalligraphyStudioControlsProps {
   onExportHtmlCode?: (svgMarkup: string, title: string) => void;
   onImportFromVectorPenTo3D?: () => ProfilePoint2D[] | null;
   onOpenMaterialForgeSvg?: () => void;
-  initialSubTab?: 'pen' | 'revolve3d' | 'trace' | 'brushes';
+  initialSubTab?: 'pen' | 'pattern' | 'revolve3d' | 'trace' | 'brushes';
 }
 
 const CORNER_STYLES: {
@@ -113,9 +155,34 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
   onClearVectorPen,
   onCommitVectorPen,
   onDownloadVectorPenSvg,
+  canEditActiveVectorCorners = false,
+  onEditVectorCorners,
+  editingVectorLayerId = null,
+  selectedVectorPointIdx = null,
+  selectedVectorCornerStyle,
+  selectedVectorCornerRadius,
+  onUpdateSelectedVectorCorner,
+  onToggleSelectedCornerSmooth,
+  onDeleteSelectedVectorPoint,
+  onToggleJoinPointsMode,
+  joinPointSelectionCount = 0,
+  onExecuteJoinOrMergePoints,
+  onClearJoinPointSelection,
+  onShapeBooleanOp,
+  onActivateStraightLineSplit,
+  isStraightLineSplitActive = false,
+  availableShapeLayers = [],
   activeColorHex = '#111827',
   onCaptureActiveLayerCanvas,
   onInsertVectorizedSvg,
+  patternBrush,
+  onChangePatternBrush,
+  isPatternBrushActive = false,
+  onActivatePatternBrush,
+  onDrawNewPatternPath,
+  onApplyPatternToPath,
+  canApplyPatternToPath = false,
+  onCaptureActiveLayerAsPattern,
   proceduralTexture,
   onChangeProceduralTexture,
   onInsertRevolveSvg,
@@ -125,9 +192,10 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
   initialSubTab,
 }) => {
   const isSidebar = layout === 'sidebar';
-  const [subTab, setSubTab] = useState<'pen' | 'revolve3d' | 'trace' | 'brushes'>(
+  const [subTab, setSubTab] = useState<'pen' | 'pattern' | 'revolve3d' | 'trace' | 'brushes'>(
     initialSubTab ?? 'pen'
   );
+  const [targetShapeLayerId, setTargetShapeLayerId] = useState<string>('');
   React.useEffect(() => {
     if (initialSubTab) setSubTab(initialSubTab);
   }, [initialSubTab]);
@@ -230,6 +298,14 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
 
   const hasVectorPenProps = Boolean(vectorPen && onChangeVectorPen && onActivateVectorPen);
   const hasTraceProps = Boolean(onCaptureActiveLayerCanvas && onInsertVectorizedSvg);
+  const hasPatternProps = Boolean(
+    patternBrush &&
+      onChangePatternBrush &&
+      onActivatePatternBrush &&
+      onDrawNewPatternPath &&
+      onApplyPatternToPath &&
+      onCaptureActiveLayerAsPattern
+  );
   const hasRevolve3DProps = Boolean(
     proceduralTexture && onChangeProceduralTexture && onInsertRevolveSvg && onExportHtmlCode
   );
@@ -239,8 +315,8 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
       className={`w-full flex flex-col gap-2 text-[10px] ${isSidebar ? 'p-2' : ''}`}
       dir="rtl"
     >
-      {/* Top 4-mode Sub-Tab Bar inside الفيكتور: رسم فيكتور | تدوير 3D | صورة لفيكتور | فرش 10 */}
-      {(hasVectorPenProps || hasTraceProps || hasRevolve3DProps) && (
+      {/* Top 5-mode Sub-Tab Bar inside الفيكتور */}
+      {(hasVectorPenProps || hasTraceProps || hasRevolve3DProps || hasPatternProps) && (
         <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[var(--studio-panel)] border border-[var(--studio-border)] select-none">
           <button
             type="button"
@@ -256,15 +332,15 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('revolve3d')}
+            onClick={() => setSubTab('pattern')}
             className={`px-1 py-1.5 rounded-md text-[9.5px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
-              subTab === 'revolve3d'
+              subTab === 'pattern'
                 ? 'bg-[#0084ff] text-white shadow-xs'
                 : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
             }`}
           >
-            <Box className="w-3 h-3 shrink-0" />
-            <span>تدوير 3D SVG</span>
+            <Repeat className="w-3 h-3 shrink-0" />
+            <span>فرشاة النمط</span>
           </button>
           <button
             type="button"
@@ -280,18 +356,52 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('brushes')}
+            onClick={() => setSubTab('revolve3d')}
             className={`px-1 py-1.5 rounded-md text-[9.5px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+              subTab === 'revolve3d'
+                ? 'bg-[#0084ff] text-white shadow-xs'
+                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+            }`}
+          >
+            <Box className="w-3 h-3 shrink-0" />
+            <span>تدوير 3D SVG</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('brushes')}
+            className={`col-span-2 px-1 py-1.5 rounded-md text-[9.5px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
               subTab === 'brushes'
                 ? 'bg-[var(--studio-accent)] text-white shadow-xs'
                 : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
             }`}
           >
             <PenTool className="w-3 h-3 shrink-0" />
-            <span>فرش (10)</span>
+            <span>فرش الخط العربي (10)</span>
           </button>
         </div>
       )}
+
+      {/* SUB-TAB 1a: Pattern Brush & Pattern Path Studio */}
+      {subTab === 'pattern' &&
+        hasPatternProps &&
+        patternBrush &&
+        onChangePatternBrush &&
+        onActivatePatternBrush &&
+        onDrawNewPatternPath &&
+        onApplyPatternToPath &&
+        onCaptureActiveLayerAsPattern && (
+          <PatternBrushStudio
+            settings={patternBrush}
+            onChangeSettings={onChangePatternBrush}
+            isPatternBrushActive={isPatternBrushActive}
+            onActivatePatternBrush={onActivatePatternBrush}
+            onDrawNewPatternPath={onDrawNewPatternPath}
+            onApplyPatternToPath={onApplyPatternToPath}
+            canApplyPatternToPath={canApplyPatternToPath}
+            onCaptureActiveLayerAsPattern={onCaptureActiveLayerAsPattern}
+            activeColorHex={activeColorHex}
+          />
+        )}
 
       {/* SUB-TAB 1b: 3D Revolve SVG Studio (Draw Half Profile -> Revolve 360° -> SVG 3D) */}
       {subTab === 'revolve3d' &&
@@ -314,147 +424,225 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
       {/* SUB-TAB 1: Vector Pen Drawing + iPad Ctrl+D Curve Pull Mode + 4 Corner Styles */}
       {subTab === 'pen' && hasVectorPenProps && vectorPen && onChangeVectorPen && (
         <div className="flex flex-col gap-2">
-          {/* Activate Vector Pen Primary Button */}
-          <button
-            type="button"
-            onClick={onActivateVectorPen}
-            className={`w-full px-2.5 py-2 rounded-lg text-[10px] font-bold border flex items-center justify-between gap-2 transition-all cursor-pointer ${
-              isVectorPenActive
-                ? 'bg-[#0084ff] border-[#0084ff] text-white shadow-sm'
-                : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
-            }`}
-          >
-            <span className="flex items-center gap-1.5">
+          {/* Primary Draw / Edit Corners / Point Merge-Connect Switch */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                onChangeVectorPen({
+                  editCornersMode: false,
+                  pullMode: false,
+                  joinPointsMode: false,
+                });
+                onActivateVectorPen?.();
+              }}
+              className={`px-2 py-2 rounded-lg text-[10px] font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                isVectorPenActive && !vectorPen.editCornersMode && !vectorPen.joinPointsMode
+                  ? 'bg-[#0084ff] border-[#0084ff] text-white shadow-sm'
+                  : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+              }`}
+            >
               <Spline className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {isVectorPenActive ? 'قلم الرسم بالفيكتور: نشط الآن' : 'تفعيل قلم الرسم بالفيكتور'}
-              </span>
-            </span>
-            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-black/20">
-              {vectorPenPointCount} نقطة
-            </span>
-          </button>
-
-          {/* Ctrl+D Curve Pull / Tension Mode Card (iPad & Desktop) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (!isVectorPenActive) onActivateVectorPen?.();
-              onChangeVectorPen({ pullMode: !vectorPen.pullMode });
-            }}
-            className={`w-full rounded-lg p-2 border text-right transition-all cursor-pointer flex flex-col gap-1 ${
-              isPullModeActive
-                ? 'bg-amber-500/15 border-amber-500 text-[var(--studio-text)] shadow-xs'
-                : 'bg-[var(--studio-panel)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-amber-500/60'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1">
-              <span className="flex items-center gap-1 font-bold text-[10px]">
-                <Magnet
-                  className={`w-3 h-3 shrink-0 ${
-                    isPullModeActive ? 'text-amber-500' : 'text-[var(--studio-text-muted)]'
-                  }`}
-                />
-                <span>وضعية الشد لصنع الميلان</span>
-              </span>
-              <span
-                dir="ltr"
-                className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${
-                  isPullModeActive
-                    ? 'bg-amber-500 text-black'
-                    : 'bg-[var(--studio-surface)] text-[var(--studio-text-muted)] border border-[var(--studio-border)]'
-                }`}
-              >
-                Ctrl+D
-              </span>
-            </div>
-            <p className="text-[9.5px] leading-relaxed text-[var(--studio-text-muted)]">
-              {isPullModeActive
-                ? 'نشطة الآن: اسحب فوق الكانفاس لسحب ذراع الانحناء وتشكيل الميلان بسلاسة.'
-                : 'للآيباد والكيبورد: اضغط Ctrl+D أثناء الرسم لتفعيل الشد وتقويس الزوايا والميلان.'}
-            </p>
-          </button>
-
-          {/* 4 Corner Types Selector: حادة | دائرية | مشطوفة | مقوّسة للداخل */}
-          <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-2 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-[var(--studio-text)]">نوع الزوايا (4 أنواع)</span>
-              <span className="text-[9.5px] text-[var(--studio-text-muted)] font-mono">
-                {CORNER_STYLES.find((c) => c.id === vectorPen.cornerStyle)?.labelAr}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 gap-1">
-              {CORNER_STYLES.map((c) => {
-                const active = vectorPen.cornerStyle === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => onChangeVectorPen({ cornerStyle: c.id })}
-                    className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md border transition-all cursor-pointer ${
-                      active
-                        ? 'bg-[#0084ff] border-[#0084ff] text-white shadow-xs'
-                        : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
-                    }`}
-                  >
-                    <svg viewBox="0 0 26 26" className="w-5 h-5" aria-hidden="true">
-                      <path
-                        d={c.svgPath}
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth={2.4}
-                        strokeLinecap="round"
-                        strokeLinejoin={
-                          c.id === 'round' ? 'round' : c.id === 'bevel' ? 'bevel' : 'miter'
-                        }
-                      />
-                    </svg>
-                    <span className="text-[9px] font-bold leading-none">{c.labelAr}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Corner Radius Slider (for round / bevel / scallop) */}
-            <div className="flex items-center gap-2 pt-0.5">
-              <span className="text-[9.5px] text-[var(--studio-text-muted)] whitespace-nowrap">
-                حجم الزاوية
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={64}
-                step={1}
-                disabled={vectorPen.cornerStyle === 'sharp'}
-                value={vectorPen.cornerRadius}
-                onChange={(e) => onChangeVectorPen({ cornerRadius: Number(e.target.value) })}
-                className="studio-slider flex-1 disabled:opacity-40"
-              />
-              <span className="font-mono text-[9.5px] w-7 text-center tabular-nums" dir="ltr">
-                {vectorPen.cornerStyle === 'sharp' ? '0' : `${vectorPen.cornerRadius}`}
-              </span>
-            </div>
+              <span>رسم فيكتور</span>
+            </button>
+            <button
+              type="button"
+              disabled={vectorPenPointCount < 2 && !canEditActiveVectorCorners}
+              onClick={() => onEditVectorCorners?.()}
+              className={`px-2 py-2 rounded-lg text-[10px] font-bold border flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                isVectorPenActive && vectorPen.editCornersMode && !vectorPen.joinPointsMode
+                  ? 'bg-emerald-600 border-emerald-500 text-white shadow-sm'
+                  : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+              }`}
+            >
+              <span>تحرير الزوايا</span>
+              {vectorPenPointCount > 0 && (
+                <span className="font-mono text-[9px] px-1 rounded bg-black/20">
+                  {vectorPenPointCount}
+                </span>
+              )}
+            </button>
           </div>
 
-          {/* Stroke Width & Fill/Stroke/Closed Switches */}
+          {/* Cross-Shape Point Connect & Merge Card */}
+          {onToggleJoinPointsMode && (
+            <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-1.5 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleJoinPointsMode}
+                className={`w-full px-2 py-1.5 rounded-md text-[10px] font-bold border flex items-center justify-between gap-1.5 transition-all cursor-pointer ${
+                  isVectorPenActive && vectorPen.joinPointsMode
+                    ? 'bg-amber-500 border-amber-500 text-black shadow-xs'
+                    : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>دمج / توصيل نقطتين بين الأشكال</span>
+                </span>
+                <span className="font-mono text-[9px] px-1.5 py-0.5 rounded bg-black/15">
+                  {joinPointSelectionCount}/2
+                </span>
+              </button>
+
+              {isVectorPenActive && vectorPen.joinPointsMode && (
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    disabled={joinPointSelectionCount !== 2}
+                    onClick={() => onExecuteJoinOrMergePoints?.('connect')}
+                    className="py-1.5 px-1.5 rounded-md bg-[#0084ff] hover:bg-[#0070dd] disabled:opacity-40 text-white text-[9.5px] font-bold cursor-pointer"
+                  >
+                    توصيل بخط
+                  </button>
+                  <button
+                    type="button"
+                    disabled={joinPointSelectionCount !== 2}
+                    onClick={() => onExecuteJoinOrMergePoints?.('merge')}
+                    className="py-1.5 px-1.5 rounded-md bg-amber-600 hover:bg-amber-500 disabled:opacity-40 text-white text-[9.5px] font-bold cursor-pointer"
+                  >
+                    دمج في نقطة
+                  </button>
+                  {joinPointSelectionCount > 0 && onClearJoinPointSelection && (
+                    <button
+                      type="button"
+                      onClick={onClearJoinPointSelection}
+                      className="col-span-2 py-1 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] text-[9px] font-bold text-[var(--studio-text-muted)] cursor-pointer"
+                    >
+                      إلغاء تحديد النقاط
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Vector Size (1..80px) & Dedicated Stroke/Fill Color with "بلا" (None) Option */}
           <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-2 flex flex-col gap-1.5">
-            <div className="flex items-center gap-2">
-              <span className="text-[9.5px] text-[var(--studio-text-muted)] whitespace-nowrap">
-                سماكة الخط
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[9.5px] font-bold text-[var(--studio-text)] whitespace-nowrap">
+                حجم الفيكتور
               </span>
               <input
                 type="range"
                 min={1}
-                max={40}
+                max={80}
                 step={1}
                 value={vectorPen.strokeWidth}
                 onChange={(e) => onChangeVectorPen({ strokeWidth: Number(e.target.value) })}
                 className="studio-slider flex-1"
               />
-              <span className="font-mono text-[9.5px] w-7 text-center tabular-nums" dir="ltr">
-                {vectorPen.strokeWidth}px
-              </span>
+              <input
+                type="number"
+                min={1}
+                max={80}
+                value={vectorPen.strokeWidth}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => {
+                  const v = Math.round(Number(e.target.value));
+                  if (Number.isFinite(v)) {
+                    onChangeVectorPen({ strokeWidth: Math.max(1, Math.min(80, v)) });
+                  }
+                }}
+                aria-label="حجم خط الفيكتور"
+                className="w-9 text-center font-mono text-[10px] bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded px-1 text-[var(--studio-text)] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                dir="ltr"
+              />
+            </div>
+
+            {/* Stroke Color & Fill Color cards with crisp "بلا" (None) option right beside each swatch */}
+            <div data-preserve-size="true" className="grid grid-cols-2 gap-1.5">
+              <div className="flex flex-col gap-1 p-1.5 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)]">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9.5px] font-bold text-[var(--studio-text)]">لون الخط</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeVectorPen({ strokeEnabled: false })}
+                    title="بلا خط خارجي"
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors cursor-pointer ${
+                      !vectorPen.strokeEnabled
+                        ? 'bg-rose-500/15 border-rose-500 text-rose-600'
+                        : 'bg-[var(--studio-panel)] border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+                    }`}
+                  >
+                    بلا
+                  </button>
+                </div>
+                <label className="relative flex items-center justify-between gap-1.5 cursor-pointer">
+                  <div className="relative w-full h-5 rounded border border-[var(--studio-border)] overflow-hidden bg-white">
+                    <input
+                      type="color"
+                      value={vectorPen.strokeColor}
+                      onChange={(e) =>
+                        onChangeVectorPen({ strokeColor: e.target.value, strokeEnabled: true })
+                      }
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    {vectorPen.strokeEnabled ? (
+                      <div
+                        className="w-full h-full"
+                        style={{ backgroundColor: vectorPen.strokeColor }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-white relative">
+                        <span
+                          className="absolute inset-0"
+                          style={{
+                            background:
+                              'linear-gradient(to top left, transparent calc(50% - 1px), #ef4444 calc(50% - 1px), #ef4444 calc(50% + 1px), transparent calc(50% + 1px))',
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </label>
+              </div>
+
+              <div className="flex flex-col gap-1 p-1.5 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)]">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[9.5px] font-bold text-[var(--studio-text)]">لون التعبئة</span>
+                  <button
+                    type="button"
+                    onClick={() => onChangeVectorPen({ fillEnabled: false })}
+                    title="بلا تعبئة"
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-colors cursor-pointer ${
+                      !vectorPen.fillEnabled
+                        ? 'bg-rose-500/15 border-rose-500 text-rose-600'
+                        : 'bg-[var(--studio-panel)] border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text)]'
+                    }`}
+                  >
+                    بلا
+                  </button>
+                </div>
+                <label className="relative flex items-center justify-between gap-1.5 cursor-pointer">
+                  <div className="relative w-full h-5 rounded border border-[var(--studio-border)] overflow-hidden bg-white">
+                    <input
+                      type="color"
+                      value={vectorPen.fillColor}
+                      onChange={(e) =>
+                        onChangeVectorPen({ fillColor: e.target.value, fillEnabled: true })
+                      }
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                    />
+                    {vectorPen.fillEnabled ? (
+                      <div
+                        className="w-full h-full"
+                        style={{ backgroundColor: vectorPen.fillColor }}
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-white relative">
+                        <span
+                          className="absolute inset-0"
+                          style={{
+                            background:
+                              'linear-gradient(to top left, transparent calc(50% - 1px), #ef4444 calc(50% - 1px), #ef4444 calc(50% + 1px), transparent calc(50% + 1px))',
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </label>
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-1">
@@ -483,15 +671,189 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
               <button
                 type="button"
                 onClick={() => onChangeVectorPen({ closed: !vectorPen.closed })}
+                title="عند إغلاق المسار يتحوّل الخط تلقائياً إلى شكل معبأ"
                 className={`py-1 rounded border text-[9.5px] font-bold transition-colors cursor-pointer ${
                   vectorPen.closed
                     ? 'bg-[var(--studio-accent)] border-[var(--studio-accent)] text-white'
                     : 'bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text-muted)]'
                 }`}
               >
-                مغلق
+                {vectorPen.closed ? 'شكل مغلق' : 'مغلق'}
               </button>
             </div>
+          </div>
+
+          {/* Ctrl+D Curve Pull / Tension Mode Card (iPad & Desktop) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!isVectorPenActive) onActivateVectorPen?.();
+              onChangeVectorPen({ pullMode: !vectorPen.pullMode, editCornersMode: false });
+            }}
+            className={`w-full rounded-lg p-2 border text-right transition-all cursor-pointer flex flex-col gap-1 ${
+              isPullModeActive
+                ? 'bg-amber-500/15 border-amber-500 text-[var(--studio-text)] shadow-xs'
+                : 'bg-[var(--studio-panel)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-amber-500/60'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="flex items-center gap-1 font-bold text-[10px]">
+                <Magnet
+                  className={`w-3 h-3 shrink-0 ${
+                    isPullModeActive ? 'text-amber-500' : 'text-[var(--studio-text-muted)]'
+                  }`}
+                />
+                <span>وضعية الشد لصنع الميلان</span>
+              </span>
+              <span
+                dir="ltr"
+                className={`px-1.5 py-0.5 rounded font-mono text-[9px] font-bold ${
+                  isPullModeActive
+                    ? 'bg-amber-500 text-black'
+                    : 'bg-[var(--studio-surface)] text-[var(--studio-text-muted)] border border-[var(--studio-border)]'
+                }`}
+              >
+                Ctrl+D
+              </span>
+            </div>
+          </button>
+
+          {/* 4 Corner Types Selector (Applies globally, or to selected corner when editing!) */}
+          <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-2 flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-[var(--studio-text)]">
+                {selectedVectorPointIdx !== null && vectorPen.editCornersMode
+                  ? `الزاوية المحددة (#${selectedVectorPointIdx + 1})`
+                  : 'نوع الزوايا (4 أنواع)'}
+              </span>
+              <span className="text-[9.5px] text-[var(--studio-text-muted)] font-mono">
+                {
+                  CORNER_STYLES.find(
+                    (c) =>
+                      c.id ===
+                      (selectedVectorPointIdx !== null &&
+                      vectorPen.editCornersMode &&
+                      selectedVectorCornerStyle
+                        ? selectedVectorCornerStyle
+                        : vectorPen.cornerStyle)
+                  )?.labelAr
+                }
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1">
+              {CORNER_STYLES.map((c) => {
+                const effectiveStyle =
+                  selectedVectorPointIdx !== null &&
+                  vectorPen.editCornersMode &&
+                  selectedVectorCornerStyle
+                    ? selectedVectorCornerStyle
+                    : vectorPen.cornerStyle;
+                const active = effectiveStyle === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      if (
+                        selectedVectorPointIdx !== null &&
+                        vectorPen.editCornersMode &&
+                        onUpdateSelectedVectorCorner
+                      ) {
+                        onUpdateSelectedVectorCorner({ cornerStyle: c.id });
+                      } else {
+                        onChangeVectorPen({ cornerStyle: c.id });
+                      }
+                    }}
+                    className={`flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-md border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-[#0084ff] border-[#0084ff] text-white shadow-xs'
+                        : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+                    }`}
+                  >
+                    <svg viewBox="0 0 26 26" className="w-5 h-5" aria-hidden="true">
+                      <path
+                        d={c.svgPath}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={2.4}
+                        strokeLinecap="round"
+                        strokeLinejoin={
+                          c.id === 'round' ? 'round' : c.id === 'bevel' ? 'bevel' : 'miter'
+                        }
+                      />
+                    </svg>
+                    <span className="text-[9px] font-bold leading-none">{c.labelAr}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Corner Radius Slider (for round / bevel / scallop) */}
+            {(() => {
+              const targetingNode =
+                selectedVectorPointIdx !== null &&
+                vectorPen.editCornersMode &&
+                Boolean(onUpdateSelectedVectorCorner);
+              const curStyle = targetingNode
+                ? selectedVectorCornerStyle ?? vectorPen.cornerStyle
+                : vectorPen.cornerStyle;
+              const curRadius = targetingNode
+                ? selectedVectorCornerRadius ?? vectorPen.cornerRadius
+                : vectorPen.cornerRadius;
+              return (
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="text-[9.5px] text-[var(--studio-text-muted)] whitespace-nowrap">
+                    حجم الزاوية
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={64}
+                    step={1}
+                    disabled={curStyle === 'sharp'}
+                    value={curRadius}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (targetingNode && onUpdateSelectedVectorCorner) {
+                        onUpdateSelectedVectorCorner({ cornerRadius: val });
+                      } else {
+                        onChangeVectorPen({ cornerRadius: val });
+                      }
+                    }}
+                    className="studio-slider flex-1 disabled:opacity-40"
+                  />
+                  <span className="font-mono text-[9.5px] w-7 text-center tabular-nums" dir="ltr">
+                    {curStyle === 'sharp' ? '0' : `${curRadius}`}
+                  </span>
+                </div>
+              );
+            })()}
+
+            {/* Per-Corner Actions when a Corner Vertex is selected */}
+            {selectedVectorPointIdx !== null && vectorPenPointCount >= 2 && (
+              <div className="grid grid-cols-2 gap-1 pt-1 border-t border-[var(--studio-border-subtle)]">
+                {onToggleSelectedCornerSmooth && (
+                  <button
+                    type="button"
+                    onClick={onToggleSelectedCornerSmooth}
+                    className="py-1 px-1.5 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] text-[9.5px] font-bold text-[var(--studio-text)] cursor-pointer"
+                  >
+                    حادة ↔ منحنية
+                  </button>
+                )}
+                {onDeleteSelectedVectorPoint && (
+                  <button
+                    type="button"
+                    disabled={vectorPenPointCount <= 2}
+                    onClick={onDeleteSelectedVectorPoint}
+                    className="py-1 px-1.5 rounded border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-rose-500/15 hover:text-rose-500 disabled:opacity-35 text-[9.5px] font-bold text-[var(--studio-text)] cursor-pointer"
+                  >
+                    حذف الزاوية
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Vector Pen Path Commit / Undo / Clear / Download SVG Actions */}
@@ -521,7 +883,9 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
               className="col-span-2 px-2 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>تثبيت كطبقة فيكتور (Enter)</span>
+              <span>
+                {editingVectorLayerId ? 'حفظ تعديل الزوايا (Enter)' : 'تثبيت كطبقة فيكتور (Enter)'}
+              </span>
             </button>
             {vectorPenPointCount >= 2 && onDownloadVectorPenSvg && (
               <button
@@ -534,6 +898,96 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
               </button>
             )}
           </div>
+
+          {/* Shape-from-Shape Cut / Divide & Straight-Line Split Card */}
+          {(onShapeBooleanOp || onActivateStraightLineSplit) && (
+            <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-2 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[9.5px] font-bold text-[var(--studio-text)] flex items-center gap-1">
+                  <Scissors className="w-3 h-3 text-[var(--studio-accent)]" />
+                  <span>قطع وتقسيم الأشكال</span>
+                </span>
+                {availableShapeLayers.length > 0 && (
+                  <select
+                    value={targetShapeLayerId}
+                    onChange={(e) => setTargetShapeLayerId(e.target.value)}
+                    aria-label="الشكل المستهدف"
+                    className="max-w-[110px] truncate text-[9px] bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded px-1 py-0.5 text-[var(--studio-text)]"
+                  >
+                    <option value="">الشكل السفلي تلقائياً</option>
+                    {availableShapeLayers.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {onShapeBooleanOp && (
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    disabled={availableShapeLayers.length === 0}
+                    onClick={() =>
+                      onShapeBooleanOp('subtract', targetShapeLayerId || undefined)
+                    }
+                    className="px-2 py-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-rose-500/12 hover:border-rose-500/50 disabled:opacity-40 text-[9.5px] font-bold text-[var(--studio-text)] flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Scissors className="w-3 h-3 shrink-0" />
+                    <span>قطع شكل من شكل</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={availableShapeLayers.length === 0}
+                    onClick={() =>
+                      onShapeBooleanOp('divide', targetShapeLayerId || undefined)
+                    }
+                    className="px-2 py-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[#0084ff]/12 hover:border-[#0084ff]/50 disabled:opacity-40 text-[9.5px] font-bold text-[var(--studio-text)] flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <SplitSquareHorizontal className="w-3 h-3 shrink-0" />
+                    <span>تقسيم شكل من شكل</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={availableShapeLayers.length === 0}
+                    onClick={() =>
+                      onShapeBooleanOp('intersect', targetShapeLayerId || undefined)
+                    }
+                    className="px-2 py-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] disabled:opacity-40 text-[9px] font-bold text-[var(--studio-text)] cursor-pointer"
+                  >
+                    تقاطع
+                  </button>
+                  <button
+                    type="button"
+                    disabled={availableShapeLayers.length === 0}
+                    onClick={() =>
+                      onShapeBooleanOp('unite', targetShapeLayerId || undefined)
+                    }
+                    className="px-2 py-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] disabled:opacity-40 text-[9px] font-bold text-[var(--studio-text)] flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Combine className="w-3 h-3 shrink-0" />
+                    <span>توحيد</span>
+                  </button>
+                </div>
+              )}
+
+              {onActivateStraightLineSplit && (
+                <button
+                  type="button"
+                  onClick={onActivateStraightLineSplit}
+                  className={`w-full px-2 py-1.5 rounded-md border text-[9.5px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    isStraightLineSplitActive
+                      ? 'bg-[#0084ff] border-[#0084ff] text-white shadow-xs'
+                      : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+                  }`}
+                >
+                  <SplitSquareHorizontal className="w-3.5 h-3.5 shrink-0" />
+                  <span>تقسيم بواسطة خط مستقيم</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

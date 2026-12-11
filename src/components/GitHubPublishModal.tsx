@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import JSZip from 'jszip';
+import {
+  downloadGitHubPagesZip,
+  downloadStandaloneIndexHtml,
+} from '../utils/standaloneExport';
 import {
   Check,
   CheckCircle2,
@@ -21,30 +24,6 @@ interface GitHubPublishModalProps {
 }
 
 type PublishPath = 'single-root' | 'repo-docs';
-
-function isStandaloneStaticHost(): boolean {
-  if (typeof window === 'undefined') return false;
-  const w = window as unknown as { __LAMA_STANDALONE__?: boolean };
-  return (
-    Boolean(w.__LAMA_STANDALONE__) ||
-    window.location.protocol === 'file:' ||
-    window.location.hostname.endsWith('.github.io')
-  );
-}
-
-async function fetchStandaloneHtmlText(): Promise<string> {
-  if (!isStandaloneStaticHost()) {
-    const res = await fetch('/lama-quick-design-studio.html', { cache: 'no-store' });
-    if (res.ok) {
-      const txt = await res.text();
-      if (txt.includes('lama-standalone-js') && txt.length > 50000) {
-        return txt;
-      }
-    }
-  }
-  // Fallback when already running inside the standalone single-file HTML
-  return `<!doctype html>\n${document.documentElement.outerHTML}`;
-}
 
 export const GitHubPublishModal: React.FC<GitHubPublishModalProps> = ({
   open,
@@ -84,43 +63,21 @@ export const GitHubPublishModal: React.FC<GitHubPublishModalProps> = ({
     setCheckedSteps((prev) => ({ ...prev, [stepNum]: !prev[stepNum] }));
   };
 
-  const triggerBlobDownload = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-  };
-
   const handleDownloadIndexHtml = async () => {
     if (downloadingHtml) return;
     setDownloadingHtml(true);
     try {
-      if (!isStandaloneStaticHost()) {
-        // Direct server attachment download (guaranteed filename="index.html")
-        const a = document.createElement('a');
-        a.href = '/download/index.html';
-        a.download = 'index.html';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      } else {
-        const htmlText = await fetchStandaloneHtmlText();
-        triggerBlobDownload(new Blob([htmlText], { type: 'text/html;charset=utf-8' }), 'index.html');
-      }
+      await downloadStandaloneIndexHtml('index.html');
       setCheckedSteps((prev) => ({ ...prev, 2: true }));
       onNotify?.(
         isAr
-          ? 'تم تحميل ملف index.html المستقل الجاهز للنشر على GitHub Pages'
+          ? 'تم تحميل ملف index.html المستقل الجاهز للرفع المباشر على GitHub Pages ✓'
           : 'Downloaded standalone index.html for GitHub Pages'
       );
     } catch {
       onNotify?.(isAr ? 'تعذر تحميل ملف index.html حالياً' : 'Failed to download index.html');
     } finally {
-      window.setTimeout(() => setDownloadingHtml(false), 450);
+      window.setTimeout(() => setDownloadingHtml(false), 350);
     }
   };
 
@@ -128,21 +85,11 @@ export const GitHubPublishModal: React.FC<GitHubPublishModalProps> = ({
     if (downloadingZip) return;
     setDownloadingZip(true);
     try {
-      const htmlText = await fetchStandaloneHtmlText();
-      const zip = new JSZip();
-      zip.file('index.html', htmlText);
-      zip.file('404.html', htmlText);
-      zip.file('.nojekyll', '');
-      zip.file(
-        'README.md',
-        `# Lama | Quick Design Studio\n\n## خطوات النشر السريع على GitHub Pages\n1. تأكد أن المستودع **Public**.\n2. ارفع الملفات الموجودة هنا (\`index.html\` و \`404.html\` و \`.nojekyll\`) إلى الفرع \`main\`.\n3. افتح **Settings -> Pages -> Build and deployment**.\n4. اختر **Deploy from a branch** ثم الفرع **main** والمجلد **/(root)** ثم اضغط **Save**.\n5. انتظر 30–60 ثانية وافتح الرابط الكامل لموقعك.\n`
-      );
-      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-      triggerBlobDownload(blob, 'github-pages-site.zip');
+      await downloadGitHubPagesZip();
       setCheckedSteps((prev) => ({ ...prev, 2: true }));
       onNotify?.(
         isAr
-          ? 'تم تحميل حزمة github-pages-site.zip (تضم index.html + 404.html + .nojekyll)'
+          ? 'تم تحميل حزمة github-pages-site.zip (تضم index.html + 404.html + .nojekyll) ✓'
           : 'Downloaded github-pages-site.zip (index.html + 404.html + .nojekyll)'
       );
     } catch {

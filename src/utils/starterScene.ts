@@ -157,6 +157,9 @@ export function cloneLayer(layer: EditorLayer, nameSuffix = ' Copy'): EditorLaye
     id: nextId('fx'),
     name: `${layer.name}${nameSuffix}`,
     effects: { ...layer.effects },
+    effectStack: layer.effectStack
+      ? layer.effectStack.map((item) => ({ ...item }))
+      : undefined,
     transform3d: t3d,
     mask: {
       ...layer.mask,
@@ -2388,12 +2391,261 @@ export function createHologramGlassNetworkPage(width = 960, height = 620): Edito
 }
 
 /**
- * Generates the initial 5-Page Showcase Document:
+ * Page 6: Live Moving Blur Mask + Multi-Effect Stack + Clipped Shape Container Demo
+ * Demonstrates:
+ *  - Independent Moving Blur Effect Layer (zero image copy stored inside — blurs ANY old or newly drawn shape underneath!)
+ *  - Multi-Effect Stack inside ONE Effect Layer (Blur + Frosted Glass + Contrast/Color + toggleable Glow)
+ *  - True Container Masking (`clipToBelow: true`) where both a Neon Pattern layer and an Effect Layer
+ *    are clipped strictly inside a Heart mask shape with zero spill outside!
+ */
+export function createMovingBlurMaskDemoPage(width = 960, height = 620): EditorPage {
+  // 1. Deep Midnight Editorial Backdrop with subtle technical grid
+  const bgLayer = createBlankRasterLayer(width, height, 'خلفية الاستوديو');
+  const bg = bgLayer.canvas.getContext('2d')!;
+  const bgGrad = bg.createLinearGradient(0, 0, width, height);
+  bgGrad.addColorStop(0, '#070b18');
+  bgGrad.addColorStop(0.5, '#0c142a');
+  bgGrad.addColorStop(1, '#111827');
+  bg.fillStyle = bgGrad;
+  bg.fillRect(0, 0, width, height);
+
+  // Crisp subtle grid lines so optical blur contrast is unmistakable
+  bg.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+  bg.lineWidth = 1;
+  for (let x = 32; x < width; x += 32) {
+    bg.beginPath();
+    bg.moveTo(x, 0);
+    bg.lineTo(x, height);
+    bg.stroke();
+  }
+  for (let y = 32; y < height; y += 32) {
+    bg.beginPath();
+    bg.moveTo(0, y);
+    bg.lineTo(width, y);
+    bg.stroke();
+  }
+  bgLayer.originalCanvas = cloneCanvas(bgLayer.canvas);
+
+  // 2. Vibrant Geometric Shapes Layer (editable shapes underneath the moving blur lens)
+  const shapesLayer = createBlankRasterLayer(width, height, 'أشكال هندسية ملونة');
+  const sc = shapesLayer.canvas.getContext('2d')!;
+
+  // Coral-amber glowing orb
+  const orb1 = sc.createRadialGradient(215, 225, 16, 215, 225, 118);
+  orb1.addColorStop(0, '#fde047');
+  orb1.addColorStop(0.45, '#f97316');
+  orb1.addColorStop(1, '#db2777');
+  sc.fillStyle = orb1;
+  sc.beginPath();
+  sc.arc(215, 225, 112, 0, Math.PI * 2);
+  sc.fill();
+
+  // High-contrast concentric rings over the orb
+  sc.strokeStyle = 'rgba(255,255,255,0.85)';
+  sc.lineWidth = 3;
+  sc.beginPath();
+  sc.arc(215, 225, 72, 0, Math.PI * 2);
+  sc.stroke();
+  sc.lineWidth = 1.6;
+  sc.beginPath();
+  sc.arc(215, 225, 42, 0, Math.PI * 2);
+  sc.stroke();
+
+  // Emerald-cyan rounded showcase card
+  const cardGrad = sc.createLinearGradient(110, 360, 460, 540);
+  cardGrad.addColorStop(0, '#06b6d4');
+  cardGrad.addColorStop(1, '#10b981');
+  sc.fillStyle = cardGrad;
+  sc.beginPath();
+  sc.roundRect(110, 368, 355, 168, 26);
+  sc.fill();
+
+  // Sharp vector bars inside the card (blur dramatically when lens glides over them!)
+  sc.fillStyle = 'rgba(7, 11, 24, 0.78)';
+  for (let i = 0; i < 6; i++) {
+    sc.beginPath();
+    sc.roundRect(138 + i * 52, 396, 30, 112, 8);
+    sc.fill();
+  }
+
+  // Golden 5-point geometric star top-center
+  sc.save();
+  sc.translate(455, 185);
+  sc.fillStyle = '#fbbf24';
+  sc.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 78 : 34;
+    const a = (i * Math.PI) / 5 - Math.PI / 2;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) sc.moveTo(px, py);
+    else sc.lineTo(px, py);
+  }
+  sc.closePath();
+  sc.fill();
+  sc.strokeStyle = '#ffffff';
+  sc.lineWidth = 3;
+  sc.stroke();
+  sc.restore();
+
+  shapesLayer.originalCanvas = cloneCanvas(shapesLayer.canvas);
+
+  // 3. Container Mask Base Layer: Heart Shape Mask (طبقة ماسك حاوي بشكل قلب)
+  const heartMaskBase = createBlankRasterLayer(width, height, 'طبقة ماسك حاوي · قلب');
+  const hCtx = heartMaskBase.canvas.getContext('2d')!;
+  const heartPreset = SVG_MASK_PRESETS[0];
+  hCtx.save();
+  hCtx.translate(585, 150);
+  hCtx.scale(2.8, 2.8);
+  hCtx.fillStyle = '#1e1b4b';
+  try {
+    hCtx.fill(new Path2D(heartPreset.path));
+  } catch {
+    hCtx.beginPath();
+    hCtx.arc(50, 50, 44, 0, Math.PI * 2);
+    hCtx.fill();
+  }
+  hCtx.restore();
+  heartMaskBase.originalCanvas = cloneCanvas(heartMaskBase.canvas);
+
+  // 4. Clipped Layer INSIDE Heart Mask (`clipToBelow: true`) — wide neon stripes strictly cropped to the heart!
+  const clippedStripes = createBlankRasterLayer(width, height, '↳ ألوان نيون داخل الماسك');
+  clippedStripes.clipToBelow = true;
+  const cs = clippedStripes.canvas.getContext('2d')!;
+  const stripeColors = ['#ec4899', '#8b5cf6', '#38bdf8', '#22d3ee', '#facc15', '#fb7185'];
+  cs.save();
+  cs.translate(725, 290);
+  cs.rotate(-Math.PI / 6);
+  for (let i = -8; i <= 8; i++) {
+    cs.fillStyle = stripeColors[((i % stripeColors.length) + stripeColors.length) % stripeColors.length];
+    cs.fillRect(-260, i * 28, 520, 18);
+  }
+  cs.restore();
+  clippedStripes.originalCanvas = cloneCanvas(clippedStripes.canvas);
+
+  // 5. Clipped Effect Layer INSIDE Heart Mask (`clipToBelow: true`) — proves effects accept container masks!
+  const clippedEffect: EffectLayer = {
+    id: nextId('fx'),
+    name: '↳ مؤثر توهج داخل القلب',
+    type: 'effect',
+    visible: true,
+    locked: false,
+    opacity: 92,
+    blendMode: 'source-over',
+    x: 0,
+    y: 0,
+    scaleX: 1,
+    scaleY: 1,
+    clipToBelow: true,
+    effects: { ...DEFAULT_EFFECTS },
+    effectStack: [
+      {
+        id: nextId('fxitem'),
+        kind: 'glow',
+        label: 'توهج نيون',
+        enabled: true,
+        intensity: 65,
+      },
+      {
+        id: nextId('fxitem'),
+        kind: 'contrast-punch',
+        label: 'تعزيز التباين',
+        enabled: true,
+        intensity: 30,
+      },
+    ],
+    mask: {
+      shape: 'rect',
+      x: 560,
+      y: 130,
+      width: 340,
+      height: 340,
+      borderRadius: 0,
+      svgPath: heartPreset.path,
+      svgPresetName: heartPreset.name,
+      feather: 0,
+      invertMask: false,
+    },
+  };
+
+  // 6. TOP LAYER (Active Selected!): Independent Moving Blur & Multi-FX Lens (ZERO image copy inside!)
+  const movingBlurLens: EffectLayer = {
+    id: nextId('fx'),
+    name: 'عدسة ضبابية متحركة (طبقة مؤثرات)',
+    type: 'effect',
+    visible: true,
+    locked: false,
+    opacity: 100,
+    blendMode: 'source-over',
+    x: 0,
+    y: 0,
+    scaleX: 1,
+    scaleY: 1,
+    effects: { ...DEFAULT_EFFECTS },
+    effectStack: [
+      {
+        id: nextId('fxitem'),
+        kind: 'frosted-glass',
+        label: 'ضبابية وزجاج بلوري متحرك',
+        enabled: true,
+        intensity: 68,
+        color: '#e0f2fe',
+      },
+      {
+        id: nextId('fxitem'),
+        kind: 'contrast-punch',
+        label: 'صفاء وتباين بصري',
+        enabled: true,
+        intensity: 20,
+      },
+      {
+        id: nextId('fxitem'),
+        kind: 'glow',
+        label: 'توهج إضافي (اختياري)',
+        enabled: false,
+        intensity: 45,
+      },
+    ],
+    mask: {
+      shape: 'rect',
+      x: 245,
+      y: 195,
+      width: 280,
+      height: 225,
+      borderRadius: 42,
+      svgPath: heartPreset.path,
+      svgPresetName: heartPreset.name,
+      feather: 2,
+      invertMask: false,
+    },
+  };
+
+  return {
+    id: nextId('page'),
+    name: 'ماسك الضبابية المتحرك',
+    width,
+    height,
+    // Top-to-bottom UI order: Moving Blur Effect Layer -> Clipped Heart FX -> Clipped Heart Stripes -> Heart Mask Base -> Shapes -> Studio Grid BG
+    layers: [
+      movingBlurLens,
+      clippedEffect,
+      clippedStripes,
+      heartMaskBase,
+      shapesLayer,
+      bgLayer,
+    ],
+    activeLayerId: movingBlurLens.id,
+  };
+}
+
+/**
+ * Generates the initial 6-Page Showcase Document:
  * - Page 1: Arabic 3D Floating Glass Cards on White Background
  * - Page 2: Supercharged 5-Layer Neon Card (Code Style Engine)
  * - Page 3: Smoked Frosted Glass Folder on White Background
  * - Page 4: Blurred Background + Frosted Glass Blur Windows Dashboard
  * - Page 5: Holographic 3D Dark Glass Cards + Luminous Blue Arrows + Cosmic Background
+ * - Page 6: Live Moving Blur Mask + Multi-FX Stack + Clipped Heart Container (Default Active!)
  */
 export function createStarterPages(width = 960, height = 620): EditorPage[] {
   return [
@@ -2402,9 +2654,10 @@ export function createStarterPages(width = 960, height = 620): EditorPage[] {
     createSmokedGlassFolderPage(width, height),
     createGlassBlurWindowsPage(width, height),
     createHologramGlassNetworkPage(width, height),
+    createMovingBlurMaskDemoPage(width, height),
   ];
 }
 
 export function createStarterPage(width = 960, height = 620): EditorPage {
-  return createHologramGlassNetworkPage(width, height);
+  return createMovingBlurMaskDemoPage(width, height);
 }

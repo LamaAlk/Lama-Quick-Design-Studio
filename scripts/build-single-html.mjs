@@ -77,22 +77,35 @@ const html = `<!doctype html>
 </body>
 </html>`;
 
-// 1) Write clean standalone HTML to public/ and dist/
+// 1) Write plain static root assets so GitHub Pages /(root) runs as plain HTML with ZERO GitHub Actions!
+fs.writeFileSync(path.join(rootDir, 'app-bundle.css'), cssContent, 'utf8');
+fs.writeFileSync(path.join(rootDir, 'app-bundle.js'), jsCode, 'utf8');
+fs.writeFileSync(path.join(rootDir, '.nojekyll'), '', 'utf8');
+fs.writeFileSync(path.join(rootDir, '404.html'), html, 'utf8');
+
+// 2) Write clean standalone HTML to public/ and dist/ (including static /download/ paths so static hosts never 404!)
 fs.mkdirSync(publicDir, { recursive: true });
+fs.mkdirSync(path.join(publicDir, 'download'), { recursive: true });
+fs.mkdirSync(path.join(rootDir, 'dist', 'download'), { recursive: true });
+
 const outPublic = path.join(publicDir, 'lama-quick-design-studio.html');
 fs.writeFileSync(outPublic, html, 'utf8');
+fs.writeFileSync(path.join(publicDir, 'download', 'index.html'), html, 'utf8');
+fs.writeFileSync(path.join(publicDir, 'download', 'lama-ipad.html'), html, 'utf8');
 
 const outDist = path.join(rootDir, 'dist', 'lama-quick-design-studio.html');
 fs.writeFileSync(outDist, html, 'utf8');
+fs.writeFileSync(path.join(rootDir, 'dist', 'download', 'index.html'), html, 'utf8');
+fs.writeFileSync(path.join(rootDir, 'dist', 'download', 'lama-ipad.html'), html, 'utf8');
 
-// 2) Write clean GitHub Pages /docs folder (Deploy from branch: main / docs — zero build step!)
+// 3) Write clean GitHub Pages /docs folder (Deploy from branch: main / docs — zero build step!)
 fs.rmSync(docsDir, { recursive: true, force: true });
 fs.mkdirSync(docsDir, { recursive: true });
 fs.writeFileSync(path.join(docsDir, 'index.html'), html, 'utf8');
 fs.writeFileSync(path.join(docsDir, '404.html'), html, 'utf8');
 fs.writeFileSync(path.join(docsDir, '.nojekyll'), '', 'utf8');
 
-// 3) Build ready-to-upload GitHub Pages ZIP (index.html + 404.html + .nojekyll + README.md)
+// 4) Build ready-to-upload GitHub Pages ZIP (index.html + 404.html + .nojekyll + README.md)
 const zip = new JSZip();
 zip.file('index.html', html);
 zip.file('404.html', html);
@@ -111,12 +124,14 @@ zip.file(
 );
 const zipBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 fs.writeFileSync(path.join(publicDir, 'github-pages-site.zip'), zipBuffer);
+fs.writeFileSync(path.join(publicDir, 'download', 'github-pages-site.zip'), zipBuffer);
 fs.writeFileSync(path.join(rootDir, 'dist', 'github-pages-site.zip'), zipBuffer);
+fs.writeFileSync(path.join(rootDir, 'dist', 'download', 'github-pages-site.zip'), zipBuffer);
 
 const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
 const zipKb = (zipBuffer.byteLength / 1024).toFixed(1);
 
-// 4) Generate clean GitHub Pages & Device Download Center (/save-to-device.html)
+// 5) Generate clean GitHub Pages & Device Download Center (/save-to-device.html)
 const downloaderHtml = `<!doctype html>
 <html lang="ar" dir="rtl">
 <head>
@@ -210,8 +225,8 @@ const downloaderHtml = `<!doctype html>
     <h1>Lama | Quick Design Studio</h1>
     <p class="sub">نسخة مستقلة بالكامل في ملف <b>index.html</b> واحد خالٍ من مشاكل الصفحة البيضاء وخطأ 404. جاهز للنشر المباشر على GitHub Pages أو التشغيل على الآيباد بدون إنترنت.</p>
     <div class="actions">
-      <a href="/download/index.html" download="index.html" class="btn-primary">تحميل ملف index.html لـ GitHub Pages (${sizeKb} KB)</a>
-      <a href="/download/github-pages-site.zip" download="github-pages-site.zip" class="btn-secondary">تحميل حزمة النشر الكاملة ZIP (${zipKb} KB · index.html + 404.html + .nojekyll)</a>
+      <a href="./lama-quick-design-studio.html" download="index.html" class="btn-primary">تحميل ملف index.html لـ GitHub Pages (${sizeKb} KB)</a>
+      <a href="./github-pages-site.zip" download="github-pages-site.zip" class="btn-secondary">تحميل حزمة النشر الكاملة ZIP (${zipKb} KB · index.html + 404.html + .nojekyll)</a>
     </div>
     <div class="steps">
       <h2>طريقة النشر في 4 خطوات (مضمونة بدون أخطاء):</h2>

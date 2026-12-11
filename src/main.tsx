@@ -83,8 +83,12 @@ class StudioErrorBoundary extends React.Component<
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StudioErrorBoundary>
-    <App />
-  </StudioErrorBoundary>
-);
+const win = window as unknown as { __LAMA_APP_MOUNTED__?: boolean };
+if (!win.__LAMA_APP_MOUNTED__) {
+  win.__LAMA_APP_MOUNTED__ = true;
+  createRoot(document.getElementById('root')!).render(
+    <StudioErrorBoundary>
+      <App />
+    </StudioErrorBoundary>
+  );
+}

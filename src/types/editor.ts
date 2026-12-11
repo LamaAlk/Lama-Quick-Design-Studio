@@ -1,5 +1,7 @@
 export type UITheme = '1' | '2';
 
+export type WorkspaceModeTab = 'all' | 'vector' | 'effects' | 'photo' | 'materials3d';
+
 export type GradientMode =
   | 'linear'
   | 'radial'
@@ -14,6 +16,7 @@ export interface GradientStop {
   offset: number; // 0..1
   x: number; // 0..1 (used in multi-point / path modes)
   y: number; // 0..1
+  spread?: number; // 0.15..3.0 (per-point glow / spread radius multiplier, default 1)
 }
 
 export interface GradientConfig {
@@ -40,6 +43,7 @@ export type ToolId =
   | 'select-circle'
   | 'pen-bezier'
   | 'vector-pen'
+  | 'pattern-brush'
   | 'brush'
   | 'fill'
   | 'eyedropper'
@@ -53,17 +57,41 @@ export type ToolId =
   | 'slice-line'
   | 'slice-polygon';
 
+export interface PatternBrushSettings {
+  imageDataUrl: string | null;
+  imageName: string;
+  size: number; // 12..180 px (tile height perpendicular to path)
+  spacing: number; // 15..200 (% of tile width; 100 = seamless touching)
+  followPathRotation: boolean; // rotate pattern to match path tangent angle
+  bendAlongCurve: boolean; // slice-warp image seamlessly around curves & corners
+  angleOffset: number; // -180..180 deg extra rotation
+  flipAlternate: boolean; // alternate vertical flip per tile
+  opacity: number; // 10..100
+}
+
 export type VectorCornerStyle = 'sharp' | 'round' | 'bevel' | 'scallop';
 
 export interface VectorPenSettings {
   cornerStyle: VectorCornerStyle;
   cornerRadius: number; // 0..64 px
-  strokeWidth: number; // 1..40 px
+  strokeWidth: number; // 1..80 px
+  strokeColor: string;
+  fillColor: string;
   fillEnabled: boolean;
   strokeEnabled: boolean;
   closed: boolean;
   pullMode: boolean; // Curve tension/slope pull mode (also toggled/held via Ctrl+D!)
+  editCornersMode: boolean; // Post-drawing interactive corner/vertex & angle editing mode
+  joinPointsMode?: boolean; // Select 2 points across shapes (or same path) to Connect or Merge/Weld
 }
+
+export interface VectorPointRef {
+  source: 'live' | 'layer';
+  layerId?: string;
+  pointIdx: number;
+}
+
+export type ShapeBooleanOp = 'subtract' | 'divide' | 'intersect' | 'unite';
 
 export interface CloneStampSettings {
   sourcePoint: { x: number; y: number } | null;
@@ -147,6 +175,8 @@ export interface VectorStrokeMeta {
   svgMarkup: string;
   color: string;
   brushSnapshot: BrushSettings;
+  bezierPoints?: BezierPoint[];
+  vectorPenSettings?: VectorPenSettings;
 }
 
 export type BlendModeId =
@@ -331,6 +361,26 @@ export interface EffectMaskConfig {
   invertMask: boolean;
 }
 
+export type EffectItemKind =
+  | 'blur'
+  | 'frosted-glass'
+  | 'glow'
+  | 'hue-shift'
+  | 'contrast-punch'
+  | 'invert'
+  | 'grayscale'
+  | 'sepia'
+  | 'tint';
+
+export interface EffectStackItem {
+  id: string;
+  kind: EffectItemKind;
+  label: string;
+  enabled: boolean;
+  intensity: number; // 0..100 (or -180..180 for hue-shift)
+  color?: string;
+}
+
 export interface BaseLayer {
   id: string;
   name: string;
@@ -345,6 +395,8 @@ export interface BaseLayer {
   scaleY: number;
   effects: LayerEffects;
   transform3d?: Transform3D;
+  /** When true, this layer (Raster OR Effect) is clipped strictly inside the shape of the base mask layer beneath it */
+  clipToBelow?: boolean;
 }
 
 export interface RasterLayer extends BaseLayer {
@@ -362,6 +414,8 @@ export interface RasterLayer extends BaseLayer {
 export interface EffectLayer extends BaseLayer {
   type: 'effect';
   mask: EffectMaskConfig;
+  /** Optional multi-effect stack rendered dynamically over everything beneath this layer */
+  effectStack?: EffectStackItem[];
 }
 
 export type EditorLayer = RasterLayer | EffectLayer;
@@ -382,6 +436,8 @@ export interface BezierPoint {
   inY: number;
   outX: number;
   outY: number;
+  cornerStyle?: VectorCornerStyle;
+  cornerRadius?: number;
 }
 
 export interface ColorHSL {
@@ -418,6 +474,10 @@ export interface ClipboardData {
 }
 
 export const SVG_MASK_PRESETS: { name: string; path: string }[] = [
+  {
+    name: 'Heart (قلب)',
+    path: 'M 50 89 C 46 86 10 61 10 34 C 10 18 22 9 35 9 C 43 9 48 14 50 19 C 52 14 57 9 65 9 C 78 9 90 18 90 34 C 90 61 54 86 50 89 Z',
+  },
   {
     name: 'Star',
     path: 'M 50 4 L 63 35 L 97 38 L 71 60 L 79 94 L 50 76 L 21 94 L 29 60 L 3 38 L 37 35 Z',

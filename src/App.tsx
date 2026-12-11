@@ -18,16 +18,21 @@ import {
   GradientConfig,
   LayerEffects,
   LibraryImageItem,
+  PatternBrushSettings,
   RasterLayer,
   SelectionActionId,
   SelectionBooleanMode,
+  ShapeBooleanOp,
   StrokePoint,
+  SVG_MASK_PRESETS,
   ToolId,
   Transform3D,
   UITheme,
   VectorPenSettings,
+  VectorPointRef,
   VectorStrokeMeta,
   WebImageResult,
+  WorkspaceModeTab,
 } from './types/editor';
 import {
   applyGradientToCanvas,
@@ -86,6 +91,7 @@ import {
 } from './utils/starterScene';
 import { ColorStudioPanel } from './components/ColorStudioPanel';
 import { TopToolbar } from './components/TopToolbar';
+import { WorkspaceModeTabsBar } from './components/WorkspaceModeTabsBar';
 import { BottomInspectorBar } from './components/BottomInspectorBar';
 import { RightLayersSidebar } from './components/RightLayersSidebar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
@@ -103,6 +109,7 @@ import {
   ReadyHtmlSourceItem,
 } from './components/ReadyHtmlExportModal';
 import { GitHubPublishModal } from './components/GitHubPublishModal';
+import { WebHtmlEditorModal } from './components/WebHtmlEditorModal';
 import {
   DEFAULT_PROCEDURAL_TEXTURE_CONFIG,
   ProceduralVectorTextureConfig,
@@ -111,9 +118,25 @@ import { ProfilePoint2D } from './utils/revolve3DSvg';
 import {
   buildVectorPenSvgDocument,
   buildVectorPenSvgPath,
+  joinOrMergeVectorPaths,
   renderVectorPenToCanvas,
+  splitVectorPolygonByLine,
 } from './utils/vectorPenMath';
-import { VectorizeResult } from './utils/imageToVector';
+import {
+  booleanDivideCanvases,
+  booleanIntersectCanvas,
+  booleanSubtractCanvas,
+  booleanUniteCanvases,
+  renderLayerToPageCanvas,
+} from './utils/shapeBooleanOps';
+import { buildSingleVectorShapeSvg, VectorizeResult } from './utils/imageToVector';
+import {
+  buildStarterPatternDataUrl,
+  getCachedPatternImage,
+  renderPatternAlongPolyline,
+  sampleBezierPointsToPolyline,
+  trimImageToPatternDataUrl,
+} from './utils/patternPathEngine';
 import {
   buildShapeSvgMarkup,
   resolveShapePaths,
@@ -146,8 +169,37 @@ export default function App() {
   // Global App Font Scale (controlled by small A / large A inside File menu)
   const [uiFontScale, setUiFontScale] = useState<number>(1);
 
+  // User-Controllable Global UI Density (Default: 10px text, 10px icons, 12px buttons, 12px line-height; Keyboard exempt!)
+  const [uiSizing, setUiSizing] = useState<{
+    textPx: number;
+    iconPx: number;
+    btnH: number;
+    lineH: number;
+  }>(() => {
+    try {
+      const raw = window.localStorage.getItem('lama_ui_sizing_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.textPx === 'number') {
+          return {
+            textPx: Math.max(8, Math.min(18, parsed.textPx)),
+            iconPx: Math.max(8, Math.min(22, parsed.iconPx ?? 10)),
+            btnH: Math.max(12, Math.min(36, parsed.btnH ?? 12)),
+            lineH: Math.max(10, Math.min(28, parsed.lineH ?? 12)),
+          };
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { textPx: 10, iconPx: 10, btnH: 12, lineH: 12 };
+  });
+
+  // 5 Top Workspace Mode Tabs (Vector/SVG | Live Effects/Masks | Photo Processing | 3D & Materials | All)
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceModeTab>('all');
+
   // User-Resizable Panel Dimensions ("حرية تمديد الأشرطة" + Split-Screen Web Browser!)
-  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(256);
+  const [leftPanelWidth, setLeftPanelWidth] = useState<number>(284);
   const [leftPanelTab, setLeftPanelTab] = useState<'color' | 'calligraphy' | 'shapes'>('color');
   const [rightPanelWidth, setRightPanelWidth] = useState<number>(310);
   const [bottomPanelHeight, setBottomPanelHeight] = useState<number | null>(null);
@@ -210,10 +262,35 @@ export default function App() {
     }
   }, [theme]);
 
-  // Sync global UI font scale CSS variable
+  // Sync global UI font scale & density sizing CSS variables
   useEffect(() => {
     document.documentElement.style.setProperty('--ui-font-scale', uiFontScale.toFixed(3));
   }, [uiFontScale]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--ui-text-px', `${uiSizing.textPx}px`);
+    root.style.setProperty('--ui-icon-px', `${uiSizing.iconPx}px`);
+    root.style.setProperty('--ui-btn-h', `${uiSizing.btnH}px`);
+    root.style.setProperty('--ui-line-h', `${uiSizing.lineH}px`);
+    try {
+      window.localStorage.setItem('lama_ui_sizing_v1', JSON.stringify(uiSizing));
+    } catch {
+      // ignore storage errors
+    }
+  }, [uiSizing]);
+
+  const handleChangeUiSizing = useCallback(
+    (patch: Partial<{ textPx: number; iconPx: number; btnH: number; lineH: number }>) => {
+      setUiSizing((prev) => ({ ...prev, ...patch }));
+    },
+    []
+  );
+
+  const handleResetUiSizing = useCallback(() => {
+    setUiSizing({ textPx: 10, iconPx: 10, btnH: 12, lineH: 12 });
+    setToast('تم ضبط المقاسات الافتراضية: خط 10px · أيقونات 10px · أزرار 12px · أسطر 12px');
+  }, []);
 
   const handleDecreaseFontScale = useCallback(() => {
     setUiFontScale((prev) => Math.max(0.72, Number((prev - 0.07).toFixed(2))));
@@ -404,9 +481,9 @@ export default function App() {
     }
   }, [isFullscreen]);
 
-  // Multi-page document state (Page 1: Arabic 3D Glass Cards, Page 2: 5-Layer Neon Card, Page 3: Smoked Glass Folder, Page 4: Blurred Backdrop + Glass Blur Windows, Page 5: Holographic 3D Glass Cards + Arrows)
+  // Multi-page document state (Page 6: Live Moving Blur Mask + Multi-FX + Clipped Heart Container Demo is active by default!)
   const [pages, setPages] = useState<EditorPage[]>(() => createStarterPages(960, 620));
-  const [pageIndex, setPageIndex] = useState<number>(4);
+  const [pageIndex, setPageIndex] = useState<number>(5);
   const [revision, setRevision] = useState<number>(1);
   const [rightDrawerTab, setRightDrawerTab] = useState<'layers' | 'effects' | '3d' | 'code'>('layers');
   const [colorEditorSubTab, setColorEditorSubTab] = useState<ColorEditorSubTab>('filters');
@@ -474,21 +551,39 @@ export default function App() {
   const [selectionRevision, setSelectionRevision] = useState<number>(0);
   const [bezierPoints, setBezierPoints] = useState<BezierPoint[]>([]);
   const [vectorPenPoints, setVectorPenPoints] = useState<BezierPoint[]>([]);
+  const [editingVectorLayerId, setEditingVectorLayerId] = useState<string | null>(null);
+  const [selectedVectorPointIdx, setSelectedVectorPointIdx] = useState<number | null>(null);
+  const [joinPointSelection, setJoinPointSelection] = useState<VectorPointRef[]>([]);
   const [vectorPen, setVectorPen] = useState<VectorPenSettings>({
     cornerStyle: 'round',
     cornerRadius: 18,
-    strokeWidth: 4,
+    strokeWidth: 6,
+    strokeColor: '#111827',
+    fillColor: '#2563eb',
     fillEnabled: false,
     strokeEnabled: true,
     closed: false,
     pullMode: false,
+    editCornersMode: false,
+    joinPointsMode: false,
   });
   const commitVectorPenRef = useRef<() => void>(() => {});
+  const [patternBrush, setPatternBrush] = useState<PatternBrushSettings>({
+    imageDataUrl: null,
+    imageName: 'زخرفة جاهزة',
+    size: 42,
+    spacing: 95,
+    followPathRotation: true,
+    bendAlongCurve: true,
+    angleOffset: 0,
+    flipAlternate: false,
+    opacity: 100,
+  });
   const [proceduralTexture, setProceduralTexture] = useState<ProceduralVectorTextureConfig>(
     DEFAULT_PROCEDURAL_TEXTURE_CONFIG
   );
   const [vectorSubTabRequest, setVectorSubTabRequest] = useState<
-    'pen' | 'revolve3d' | 'trace' | 'brushes' | undefined
+    'pen' | 'pattern' | 'revolve3d' | 'trace' | 'brushes' | undefined
   >(undefined);
   const [readyHtmlState, setReadyHtmlState] = useState<{
     open: boolean;
@@ -525,6 +620,7 @@ export default function App() {
   );
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [showGitHubPublishModal, setShowGitHubPublishModal] = useState<boolean>(false);
+  const [showWebHtmlEditor, setShowWebHtmlEditor] = useState<boolean>(false);
   const [exportResolution, setExportResolution] = useState<number>(0); // 0 = original, 1024 = 1K, 2048 = 2K, 3072 = 3K, 4096 = 4K
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [guideInitialTab, setGuideInitialTab] = useState<GuideModalTab>('tools');
@@ -1654,10 +1750,161 @@ export default function App() {
 
   const handleApplyLineSlice = useCallback(
     (p1: { x: number; y: number }, p2: { x: number; y: number }) => {
+      // Helper to build a committed editable Vector Layer from a closed BezierPoint polygon
+      const buildSplitVectorLayer = (
+        pts: BezierPoint[],
+        settings: VectorPenSettings,
+        name: string,
+        offsetX: number,
+        offsetY: number,
+        sourceLayer?: RasterLayer
+      ): RasterLayer => {
+        const closedSettings: VectorPenSettings = {
+          ...settings,
+          closed: true,
+          editCornersMode: false,
+          pullMode: false,
+          joinPointsMode: false,
+        };
+        const pathD = buildVectorPenSvgPath(
+          pts,
+          true,
+          closedSettings.cornerStyle,
+          closedSettings.cornerRadius
+        );
+        const primaryColor = closedSettings.fillEnabled
+          ? closedSettings.fillColor || activeColorHex
+          : closedSettings.strokeColor || activeColorHex;
+        const svgMarkup = buildVectorPenSvgDocument(
+          pathD,
+          currentPage.width,
+          currentPage.height,
+          primaryColor,
+          closedSettings
+        );
+        const canvas = createCanvas(currentPage.width, currentPage.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) renderVectorPenToCanvas(ctx, pathD, primaryColor, closedSettings);
+
+        const layer = createBlankRasterLayer(currentPage.width, currentPage.height, name);
+        layer.canvas = canvas;
+        layer.originalCanvas = cloneCanvas(canvas);
+        layer.x = Math.round(offsetX);
+        layer.y = Math.round(offsetY);
+        if (sourceLayer) {
+          layer.blendMode = sourceLayer.blendMode;
+          layer.opacity = sourceLayer.opacity;
+          layer.effects = { ...sourceLayer.effects };
+        }
+        layer.vectorStrokeMeta = {
+          kind: 'shape',
+          points: [],
+          svgPathD: pathD,
+          svgMarkup,
+          color: primaryColor,
+          brushSnapshot: { ...brush },
+          bezierPoints: pts.map((pt) => ({ ...pt })),
+          vectorPenSettings: closedSettings,
+        };
+        return layer;
+      };
+
+      // 1. If a live closed vector shape is currently on canvas, split it directly into 2 editable vector shapes!
+      if (vectorPenPoints.length >= 3 && vectorPen.closed) {
+        const vecSplit = splitVectorPolygonByLine(vectorPenPoints, p1, p2);
+        if (vecSplit) {
+          pushHistory('Vector Line Split');
+          const partA = buildSplitVectorLayer(
+            vecSplit.polyA,
+            vectorPen,
+            'شكل فيكتور (جزء 1)',
+            vecSplit.normal.x * 8,
+            vecSplit.normal.y * 8
+          );
+          const partB = buildSplitVectorLayer(
+            vecSplit.polyB,
+            vectorPen,
+            'شكل فيكتور (جزء 2)',
+            -vecSplit.normal.x * 8,
+            -vecSplit.normal.y * 8
+          );
+          mutateCurrentPage((p) => {
+            if (editingVectorLayerId) {
+              const idx = p.layers.findIndex((l) => l.id === editingVectorLayerId);
+              if (idx !== -1) {
+                const nextLayers = [...p.layers];
+                nextLayers.splice(idx, 1, partA, partB);
+                return { ...p, layers: nextLayers, activeLayerId: partA.id };
+              }
+            }
+            return { ...p, layers: [...p.layers, partA, partB], activeLayerId: partA.id };
+          });
+          setVectorPenPoints([]);
+          setEditingVectorLayerId(null);
+          setSelectedVectorPointIdx(null);
+          setActiveTool('move');
+          setToast('تم تقسيم شكل الفيكتور بالخط المستقيم إلى شكلين قابلين للتحرير');
+          return;
+        }
+      }
+
       if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
-        setToast('Select an unlocked raster layer to slice');
+        setToast('اختر طبقة غير مقفلة لتقسيمها بالخط المستقيم');
         return;
       }
+
+      // 2. If active layer is a closed straight-edged vector layer, preserve editable vector corners on BOTH halves!
+      const meta = activeLayer.vectorStrokeMeta;
+      if (
+        meta?.bezierPoints &&
+        meta.bezierPoints.length >= 3 &&
+        meta.vectorPenSettings?.closed
+      ) {
+        const sx = activeLayer.scaleX || 1;
+        const sy = activeLayer.scaleY || 1;
+        const ox = activeLayer.x || 0;
+        const oy = activeLayer.y || 0;
+        const worldPts: BezierPoint[] = meta.bezierPoints.map((pt) => ({
+          ...pt,
+          x: ox + pt.x * sx,
+          y: oy + pt.y * sy,
+          inX: ox + pt.inX * sx,
+          inY: oy + pt.inY * sy,
+          outX: ox + pt.outX * sx,
+          outY: oy + pt.outY * sy,
+        }));
+        const vecSplit = splitVectorPolygonByLine(worldPts, p1, p2);
+        if (vecSplit) {
+          pushHistory('Vector Line Split');
+          const partA = buildSplitVectorLayer(
+            vecSplit.polyA,
+            meta.vectorPenSettings,
+            `${activeLayer.name} (جزء 1)`,
+            vecSplit.normal.x * 9,
+            vecSplit.normal.y * 9,
+            activeLayer
+          );
+          const partB = buildSplitVectorLayer(
+            vecSplit.polyB,
+            meta.vectorPenSettings,
+            `${activeLayer.name} (جزء 2)`,
+            -vecSplit.normal.x * 9,
+            -vecSplit.normal.y * 9,
+            activeLayer
+          );
+          mutateCurrentPage((p) => {
+            const idx = p.layers.findIndex((l) => l.id === activeLayer.id);
+            const nextLayers = [...p.layers];
+            nextLayers.splice(idx, 1, partA, partB);
+            return { ...p, layers: nextLayers, activeLayerId: partA.id };
+          });
+          setActiveTool('move');
+          setToast('تم تقسيم شكل الفيكتور بالخط المستقيم إلى شكلين فيكتور مستقلين');
+          return;
+        }
+      }
+
+      // 3. Universal pixel-exact straight-line split (works on curved vectors, brushed shapes, photos, and any layer!)
       pushHistory('Line Slice');
       const lp1 = {
         x: (p1.x - activeLayer.x) / activeLayer.scaleX,
@@ -1669,14 +1916,14 @@ export default function App() {
       };
       const { sideA, sideB, normal } = sliceCanvasByLine(activeLayer.canvas, lp1, lp2);
       if (!isMaskNonEmpty(sideA) || !isMaskNonEmpty(sideB)) {
-        setToast('Slice line did not intersect layer artwork — drag across the shape');
+        setToast('الخط المستقيم لم يقطع الشكل — اسحب الخط عابراً الشكل بالكامل');
         return;
       }
 
       const partA = createBlankRasterLayer(
         activeLayer.canvas.width,
         activeLayer.canvas.height,
-        `${activeLayer.name} (Slice A)`
+        `${activeLayer.name} (جزء 1)`
       );
       partA.canvas = sideA;
       partA.originalCanvas = cloneCanvas(sideA);
@@ -1691,7 +1938,7 @@ export default function App() {
       const partB = createBlankRasterLayer(
         activeLayer.canvas.width,
         activeLayer.canvas.height,
-        `${activeLayer.name} (Slice B)`
+        `${activeLayer.name} (جزء 2)`
       );
       partB.canvas = sideB;
       partB.originalCanvas = cloneCanvas(sideB);
@@ -1710,9 +1957,20 @@ export default function App() {
         return { ...p, layers: nextLayers, activeLayerId: partA.id };
       });
       setActiveTool('move');
-      setToast('Split shape along line into 2 independent layers');
+      setToast('تم تقسيم الشكل بالخط المستقيم إلى طبقتين مستقلتين');
     },
-    [activeLayer, pushHistory, mutateCurrentPage]
+    [
+      activeLayer,
+      vectorPenPoints,
+      vectorPen,
+      editingVectorLayerId,
+      currentPage.width,
+      currentPage.height,
+      activeColorHex,
+      brush,
+      pushHistory,
+      mutateCurrentPage,
+    ]
   );
 
   const handleFinalizePolygonSlice = useCallback(() => {
@@ -2465,7 +2723,18 @@ export default function App() {
       if (key === 'delete') {
         e.preventDefault();
         if (activeTool === 'vector-pen' && vectorPenPoints.length > 0) {
-          setVectorPenPoints((prev) => prev.slice(0, -1));
+          if (
+            vectorPen.editCornersMode &&
+            selectedVectorPointIdx !== null &&
+            vectorPenPoints.length > 2
+          ) {
+            setVectorPenPoints((prev) =>
+              prev.filter((_, idx) => idx !== selectedVectorPointIdx)
+            );
+            setSelectedVectorPointIdx(null);
+          } else {
+            setVectorPenPoints((prev) => prev.slice(0, -1));
+          }
           return;
         }
         deleteActiveRef.current();
@@ -2954,7 +3223,587 @@ export default function App() {
     setToast('تم تنزيل ملف الفيكتور بصيغة SVG');
   }, [activeLayer, currentPage.width, currentPage.height]);
 
-  // Vector Pen Drawing: Commit live path (with 4 corner styles & Bezier curves) as a crisp Vector Layer
+  // Ensure drawing with Brush ALWAYS succeeds even if an Effect or locked layer is selected
+  const handleEnsureDrawableLayer = useCallback((): RasterLayer | null => {
+    if (activeLayer && activeLayer.type === 'raster' && !activeLayer.locked) {
+      return activeLayer;
+    }
+    pushHistory('New Drawing Layer');
+    const newLayer = createBlankRasterLayer(
+      currentPage.width,
+      currentPage.height,
+      'طبقة رسم'
+    );
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: [...p.layers, newLayer],
+      activeLayerId: newLayer.id,
+    }));
+    return newLayer;
+  }, [activeLayer, currentPage.width, currentPage.height, pushHistory, mutateCurrentPage]);
+
+  // Clear active vector pen session (cancel drawing or post-drawing corner edit)
+  // Centralized VectorPen updater: automatically converts an open line into a filled closed shape when `closed` becomes true!
+  const handleChangeVectorPen = useCallback(
+    (patch: Partial<VectorPenSettings>) => {
+      setVectorPen((prev) => {
+        const next: VectorPenSettings = { ...prev, ...patch };
+        if (patch.closed === true && !prev.closed) {
+          if (patch.fillEnabled === undefined && !prev.fillEnabled) {
+            next.fillEnabled = true;
+            if (!next.fillColor) {
+              next.fillColor = prev.strokeColor || activeColorHex;
+            }
+          }
+          setToast('تحوّل الخط تلقائياً إلى شكل مغلق معبأ');
+        }
+        return next;
+      });
+    },
+    [activeColorHex]
+  );
+
+  const handleClearVectorPen = useCallback(() => {
+    setVectorPenPoints([]);
+    setEditingVectorLayerId(null);
+    setSelectedVectorPointIdx(null);
+    setJoinPointSelection([]);
+    setVectorPen((prev) => ({
+      ...prev,
+      pullMode: false,
+      editCornersMode: false,
+      joinPointsMode: false,
+    }));
+  }, []);
+
+  // Enter Cross-Shape Point Join / Merge Mode
+  const handleToggleJoinPointsMode = useCallback(() => {
+    setActiveTool('vector-pen');
+    setLeftPanelTab('calligraphy');
+    setVectorSubTabRequest('pen');
+    setJoinPointSelection([]);
+    setVectorPen((prev) => {
+      const nextJoin = !prev.joinPointsMode;
+      if (nextJoin) {
+        setToast('اختر نقطة أولى ثم نقطة ثانية في نفس الشكل أو في شكل آخر للدمج أو التوصيل');
+      }
+      return {
+        ...prev,
+        joinPointsMode: nextJoin,
+        editCornersMode: false,
+        pullMode: false,
+      };
+    });
+  }, []);
+
+  // Execute Connect (توصيل) or Merge/Weld (دمج) between 2 selected points (same shape OR across 2 shapes!)
+  const handleExecuteJoinOrMergePoints = useCallback(
+    (mode: 'connect' | 'merge') => {
+      if (joinPointSelection.length !== 2) {
+        setToast('اختر نقطتين أولاً (نقطة في الشكل الأول ونقطة في الشكل الثاني أو نفس المسار)');
+        return;
+      }
+      const [refA, refB] = joinPointSelection;
+
+      const resolveSource = (
+        ref: VectorPointRef
+      ): {
+        pts: BezierPoint[];
+        settings: VectorPenSettings;
+        layer: RasterLayer | null;
+      } | null => {
+        if (ref.source === 'live') {
+          if (vectorPenPoints.length === 0) return null;
+          return { pts: vectorPenPoints, settings: vectorPen, layer: null };
+        }
+        const found = currentPage.layers.find(
+          (l) => l.id === ref.layerId && l.type === 'raster'
+        ) as RasterLayer | undefined;
+        const metaPts = found?.vectorStrokeMeta?.bezierPoints;
+        if (!found || !metaPts || metaPts.length === 0) return null;
+        const sx = found.scaleX || 1;
+        const sy = found.scaleY || 1;
+        const ox = found.x || 0;
+        const oy = found.y || 0;
+        const worldPts: BezierPoint[] = metaPts.map((pt) => ({
+          ...pt,
+          x: ox + pt.x * sx,
+          y: oy + pt.y * sy,
+          inX: ox + pt.inX * sx,
+          inY: oy + pt.inY * sy,
+          outX: ox + pt.outX * sx,
+          outY: oy + pt.outY * sy,
+        }));
+        return {
+          pts: worldPts,
+          settings: found.vectorStrokeMeta?.vectorPenSettings || vectorPen,
+          layer: found,
+        };
+      };
+
+      const srcA = resolveSource(refA);
+      const srcB = resolveSource(refB);
+      if (!srcA || !srcB) {
+        setToast('تعذّر قراءة نقاط أحد الشكلين — أعد اختيار النقطتين');
+        setJoinPointSelection([]);
+        return;
+      }
+
+      const samePath =
+        (refA.source === 'live' && refB.source === 'live') ||
+        (refA.source === 'layer' && refB.source === 'layer' && refA.layerId === refB.layerId);
+
+      const { points: combinedPts, closed: becameClosed } = joinOrMergeVectorPaths(
+        srcA.pts,
+        refA.pointIdx,
+        srcB.pts,
+        refB.pointIdx,
+        mode,
+        samePath
+      );
+
+      if (combinedPts.length < 2) return;
+
+      const baseSettings = refA.source === 'live' ? vectorPen : srcA.settings;
+      const nextClosed = becameClosed || (samePath && combinedPts.length >= 3);
+      const nextFillEnabled = nextClosed ? true : baseSettings.fillEnabled;
+      const nextFillColor =
+        baseSettings.fillColor || baseSettings.strokeColor || activeColorHex;
+
+      const nextSettings: VectorPenSettings = {
+        ...baseSettings,
+        closed: nextClosed,
+        fillEnabled: nextFillEnabled,
+        fillColor: nextFillColor,
+        pullMode: false,
+        editCornersMode: nextClosed,
+        joinPointsMode: !nextClosed,
+      };
+
+      // Determine surviving layer (if joining committed layers) and absorbed secondary layer to remove
+      const survivingLayerId =
+        refA.source === 'live'
+          ? editingVectorLayerId
+          : refA.layerId ?? null;
+      const absorbedLayerId =
+        !samePath && refB.source === 'layer' && refB.layerId !== survivingLayerId
+          ? refB.layerId ?? null
+          : !samePath &&
+              refA.source === 'layer' &&
+              refB.source === 'live' &&
+              refA.layerId !== editingVectorLayerId
+            ? refA.layerId ?? null
+            : null;
+
+      pushHistory(mode === 'merge' ? 'Merge Vector Points' : 'Connect Vector Points');
+
+      if (survivingLayerId || absorbedLayerId) {
+        const pathD = buildVectorPenSvgPath(
+          combinedPts,
+          nextSettings.closed,
+          nextSettings.cornerStyle,
+          nextSettings.cornerRadius
+        );
+        const primaryColor = nextSettings.strokeEnabled
+          ? nextSettings.strokeColor
+          : nextSettings.fillColor || activeColorHex;
+        const svgMarkup = buildVectorPenSvgDocument(
+          pathD,
+          currentPage.width,
+          currentPage.height,
+          primaryColor,
+          nextSettings
+        );
+        const canvas = createCanvas(currentPage.width, currentPage.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) renderVectorPenToCanvas(ctx, pathD, primaryColor, nextSettings);
+
+        const updatedMeta: VectorStrokeMeta = {
+          kind: nextSettings.closed || nextSettings.fillEnabled ? 'shape' : 'path',
+          points: [],
+          svgPathD: pathD,
+          svgMarkup,
+          color: primaryColor,
+          brushSnapshot: { ...brush },
+          bezierPoints: combinedPts.map((pt) => ({ ...pt })),
+          vectorPenSettings: {
+            ...nextSettings,
+            editCornersMode: false,
+            pullMode: false,
+            joinPointsMode: false,
+          },
+        };
+
+        mutateCurrentPage((p) => {
+          const filtered = absorbedLayerId
+            ? p.layers.filter((l) => l.id !== absorbedLayerId)
+            : p.layers;
+          const updated = survivingLayerId
+            ? filtered.map((l) =>
+                l.id === survivingLayerId && l.type === 'raster'
+                  ? {
+                      ...l,
+                      name: nextSettings.closed ? 'شكل فيكتور مدمج' : l.name,
+                      x: 0,
+                      y: 0,
+                      scaleX: 1,
+                      scaleY: 1,
+                      canvas,
+                      originalCanvas: cloneCanvas(canvas),
+                      vectorStrokeMeta: updatedMeta,
+                    }
+                  : l
+              )
+            : filtered;
+          return {
+            ...p,
+            layers: updated,
+            activeLayerId: survivingLayerId ?? p.activeLayerId,
+          };
+        });
+      }
+
+      setVectorPenPoints(combinedPts);
+      setEditingVectorLayerId(survivingLayerId);
+      setVectorPen(nextSettings);
+      setJoinPointSelection([]);
+      setSelectedVectorPointIdx(0);
+      setActiveTool('vector-pen');
+
+      if (nextClosed) {
+        setToast(
+          mode === 'merge'
+            ? 'تم دمج النقطتين وإغلاق المسار — تحوّل الخط تلقائياً إلى شكل مغلق معبأ!'
+            : 'تم توصيل النقطتين وإغلاق المسار — تحوّل الخط تلقائياً إلى شكل مغلق معبأ!'
+        );
+      } else {
+        setToast(
+          mode === 'merge'
+            ? 'تم دمج النقطتين في نقطة واحدة — يمكنك توصيل الطرف الآخر لإغلاقه وتحويله لشكل'
+            : 'تم توصيل النقطتين بخط واحد — يمكنك توصيل الطرف الآخر لإغلاقه وتحويله لشكل'
+        );
+      }
+    },
+    [
+      joinPointSelection,
+      vectorPenPoints,
+      vectorPen,
+      currentPage.layers,
+      currentPage.width,
+      currentPage.height,
+      editingVectorLayerId,
+      activeColorHex,
+      brush,
+      pushHistory,
+      mutateCurrentPage,
+    ]
+  );
+
+  // Shape-from-Shape Boolean Operations: Subtract (قطع شكل من شكل), Divide (تقسيم شكل من شكل), Intersect, Unite
+  const handleShapeBooleanOp = useCallback(
+    (op: ShapeBooleanOp, explicitTargetLayerId?: string) => {
+      const rasterLayers = currentPage.layers.filter(
+        (l): l is RasterLayer => l.type === 'raster' && l.visible && !l.locked
+      );
+      if (rasterLayers.length < 2) {
+        setToast('تحتاج إلى شكلين (طبقتين) على الأقل لتنفيذ القطع أو التقسيم بين الأشكال');
+        return;
+      }
+
+      const activeIdx = currentPage.layers.findIndex((l) => l.id === currentPage.activeLayerId);
+      const cutterLayer: RasterLayer =
+        activeLayer && activeLayer.type === 'raster' && !activeLayer.locked
+          ? activeLayer
+          : rasterLayers[rasterLayers.length - 1];
+
+      let targetLayer: RasterLayer | undefined;
+      if (explicitTargetLayerId && explicitTargetLayerId !== cutterLayer.id) {
+        targetLayer = rasterLayers.find((l) => l.id === explicitTargetLayerId);
+      }
+      if (!targetLayer) {
+        // Default: nearest visible unlocked raster layer underneath the active/cutter layer
+        const cutterFullIdx = currentPage.layers.findIndex((l) => l.id === cutterLayer.id);
+        for (let i = cutterFullIdx - 1; i >= 0; i--) {
+          const cand = currentPage.layers[i];
+          if (cand.type === 'raster' && cand.visible && !cand.locked) {
+            targetLayer = cand;
+            break;
+          }
+        }
+        // Fallback: if cutter is at the very bottom, pick the raster layer directly above it
+        if (!targetLayer) {
+          targetLayer = rasterLayers.find((l) => l.id !== cutterLayer.id);
+        }
+      }
+
+      if (!targetLayer || targetLayer.id === cutterLayer.id) {
+        setToast('اختر طبقة شكل أخرى لتنفيذ القطع أو التقسيم');
+        return;
+      }
+
+      const w = currentPage.width;
+      const h = currentPage.height;
+      const targetPageCanvas = renderLayerToPageCanvas(targetLayer, w, h);
+      const cutterPageCanvas = renderLayerToPageCanvas(cutterLayer, w, h);
+
+      const labels: Record<ShapeBooleanOp, string> = {
+        subtract: 'قطع شكل من شكل',
+        divide: 'تقسيم شكل من شكل',
+        intersect: 'تقاطع شكلين',
+        unite: 'توحيد شكلين',
+      };
+
+      if (op === 'subtract') {
+        const carved = booleanSubtractCanvas(targetPageCanvas, cutterPageCanvas);
+        if (!isMaskNonEmpty(carved)) {
+          setToast('الشكل العلوي يغطي الشكل السفلي بالكامل — حرّكه قليلاً لترك جزء مقطوع');
+          return;
+        }
+        pushHistory('Shape Subtract');
+        const nextLayer = createBlankRasterLayer(w, h, `${targetLayer.name} (مقطوع)`);
+        nextLayer.canvas = carved;
+        nextLayer.originalCanvas = cloneCanvas(carved);
+        nextLayer.blendMode = targetLayer.blendMode;
+        nextLayer.opacity = targetLayer.opacity;
+        nextLayer.effects = { ...targetLayer.effects };
+
+        mutateCurrentPage((p) => {
+          const withoutCutter = p.layers.filter((l) => l.id !== cutterLayer.id);
+          const idx = withoutCutter.findIndex((l) => l.id === targetLayer!.id);
+          const nextLayers = [...withoutCutter];
+          if (idx !== -1) nextLayers.splice(idx, 1, nextLayer);
+          else nextLayers.push(nextLayer);
+          return { ...p, layers: nextLayers, activeLayerId: nextLayer.id };
+        });
+        setActiveTool('move');
+        setToast(`تم ${labels[op]} بنجاح`);
+        return;
+      }
+
+      if (op === 'divide') {
+        const { onlyBase, overlap, onlyTop } = booleanDivideCanvases(
+          targetPageCanvas,
+          cutterPageCanvas
+        );
+        const created: RasterLayer[] = [];
+        if (onlyBase) {
+          const l1 = createBlankRasterLayer(w, h, `${targetLayer.name} (قسم 1)`);
+          l1.canvas = onlyBase;
+          l1.originalCanvas = cloneCanvas(onlyBase);
+          l1.blendMode = targetLayer.blendMode;
+          l1.opacity = targetLayer.opacity;
+          l1.effects = { ...targetLayer.effects };
+          created.push(l1);
+        }
+        if (overlap) {
+          const l2 = createBlankRasterLayer(w, h, `تقاطع (${targetLayer.name})`);
+          l2.canvas = overlap;
+          l2.originalCanvas = cloneCanvas(overlap);
+          l2.blendMode = cutterLayer.blendMode;
+          l2.opacity = cutterLayer.opacity;
+          created.push(l2);
+        }
+        if (onlyTop) {
+          const l3 = createBlankRasterLayer(w, h, `${cutterLayer.name} (قسم 2)`);
+          l3.canvas = onlyTop;
+          l3.originalCanvas = cloneCanvas(onlyTop);
+          l3.blendMode = cutterLayer.blendMode;
+          l3.opacity = cutterLayer.opacity;
+          l3.effects = { ...cutterLayer.effects };
+          created.push(l3);
+        }
+        if (created.length < 2) {
+          setToast('يجب أن يتقاطع الشكلان لتقسيمهما إلى أجزاء مستقلة');
+          return;
+        }
+        pushHistory('Shape Divide');
+        mutateCurrentPage((p) => {
+          const insertAt = Math.max(
+            0,
+            Math.min(
+              p.layers.findIndex((l) => l.id === targetLayer!.id),
+              activeIdx === -1 ? p.layers.length : activeIdx
+            )
+          );
+          const remaining = p.layers.filter(
+            (l) => l.id !== targetLayer!.id && l.id !== cutterLayer.id
+          );
+          remaining.splice(Math.min(insertAt, remaining.length), 0, ...created);
+          return {
+            ...p,
+            layers: remaining,
+            activeLayerId: created[created.length - 1].id,
+          };
+        });
+        setActiveTool('move');
+        setToast(`تم تقسيم الشكلين إلى ${created.length} أجزاء مستقلة قابلة للتحريك`);
+        return;
+      }
+
+      if (op === 'intersect') {
+        const inter = booleanIntersectCanvas(targetPageCanvas, cutterPageCanvas);
+        if (!isMaskNonEmpty(inter)) {
+          setToast('لا يوجد تقاطع بين الشكلين — قرّبهما من بعضهما أولاً');
+          return;
+        }
+        pushHistory('Shape Intersect');
+        const nextLayer = createBlankRasterLayer(w, h, `تقاطع (${targetLayer.name})`);
+        nextLayer.canvas = inter;
+        nextLayer.originalCanvas = cloneCanvas(inter);
+        nextLayer.blendMode = targetLayer.blendMode;
+        nextLayer.opacity = targetLayer.opacity;
+        mutateCurrentPage((p) => {
+          const idx = p.layers.findIndex((l) => l.id === targetLayer!.id);
+          const remaining = p.layers.filter(
+            (l) => l.id !== targetLayer!.id && l.id !== cutterLayer.id
+          );
+          remaining.splice(Math.max(0, Math.min(idx, remaining.length)), 0, nextLayer);
+          return { ...p, layers: remaining, activeLayerId: nextLayer.id };
+        });
+        setActiveTool('move');
+        setToast('تم استخراج منطقة التقاطع بين الشكلين');
+        return;
+      }
+
+      if (op === 'unite') {
+        const united = booleanUniteCanvases(targetPageCanvas, cutterPageCanvas);
+        pushHistory('Shape Unite');
+        const nextLayer = createBlankRasterLayer(w, h, `${targetLayer.name} + ${cutterLayer.name}`);
+        nextLayer.canvas = united;
+        nextLayer.originalCanvas = cloneCanvas(united);
+        nextLayer.blendMode = targetLayer.blendMode;
+        nextLayer.opacity = targetLayer.opacity;
+        mutateCurrentPage((p) => {
+          const idx = p.layers.findIndex((l) => l.id === targetLayer!.id);
+          const remaining = p.layers.filter(
+            (l) => l.id !== targetLayer!.id && l.id !== cutterLayer.id
+          );
+          remaining.splice(Math.max(0, Math.min(idx, remaining.length)), 0, nextLayer);
+          return { ...p, layers: remaining, activeLayerId: nextLayer.id };
+        });
+        setActiveTool('move');
+        setToast('تم توحيد الشكلين في شكل واحد');
+      }
+    },
+    [currentPage.layers, currentPage.activeLayerId, currentPage.width, currentPage.height, activeLayer, pushHistory, mutateCurrentPage]
+  );
+
+  // Enter Post-Drawing Corner/Angle Editing on either the live path OR the selected committed Vector Layer!
+  const handleEditVectorCorners = useCallback(() => {
+    setJoinPointSelection([]);
+    if (vectorPenPoints.length >= 2) {
+      setActiveTool('vector-pen');
+      setVectorPen((prev) => ({
+        ...prev,
+        editCornersMode: true,
+        pullMode: false,
+        joinPointsMode: false,
+      }));
+      setToast('وضع تحرير الزوايا نشط — اسحب أي زاوية أو مقبض منحنى، أو انقر مزدوجاً لتحويلها لمنحنى');
+      return;
+    }
+    if (
+      activeLayer &&
+      activeLayer.type === 'raster' &&
+      activeLayer.vectorStrokeMeta?.bezierPoints &&
+      activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+    ) {
+      const meta = activeLayer.vectorStrokeMeta;
+      const sx = activeLayer.scaleX || 1;
+      const sy = activeLayer.scaleY || 1;
+      const ox = activeLayer.x || 0;
+      const oy = activeLayer.y || 0;
+      const loadedPts: BezierPoint[] = meta.bezierPoints!.map((pt) => ({
+        ...pt,
+        x: ox + pt.x * sx,
+        y: oy + pt.y * sy,
+        inX: ox + pt.inX * sx,
+        inY: oy + pt.inY * sy,
+        outX: ox + pt.outX * sx,
+        outY: oy + pt.outY * sy,
+      }));
+      setVectorPenPoints(loadedPts);
+      if (meta.vectorPenSettings) {
+        setVectorPen({
+          ...meta.vectorPenSettings,
+          editCornersMode: true,
+          pullMode: false,
+          joinPointsMode: false,
+        });
+      } else {
+        setVectorPen((prev) => ({
+          ...prev,
+          strokeColor: meta.color || prev.strokeColor,
+          editCornersMode: true,
+          pullMode: false,
+          joinPointsMode: false,
+        }));
+      }
+      setEditingVectorLayerId(activeLayer.id);
+      setSelectedVectorPointIdx(0);
+      setActiveTool('vector-pen');
+      setLeftPanelTab('calligraphy');
+      setVectorSubTabRequest('pen');
+      setToast('تم فتح زوايا الطبقة للتحرير — عدّل الزوايا ثم اضغط حفظ التعديل');
+    }
+  }, [vectorPenPoints.length, activeLayer]);
+
+  const handleUpdateSelectedVectorCorner = useCallback(
+    (patch: { cornerStyle?: VectorPenSettings['cornerStyle']; cornerRadius?: number }) => {
+      if (selectedVectorPointIdx === null) return;
+      setVectorPenPoints((prev) => {
+        if (selectedVectorPointIdx < 0 || selectedVectorPointIdx >= prev.length) return prev;
+        const next = [...prev];
+        next[selectedVectorPointIdx] = {
+          ...next[selectedVectorPointIdx],
+          ...patch,
+        };
+        return next;
+      });
+    },
+    [selectedVectorPointIdx]
+  );
+
+  const handleToggleSelectedCornerSmooth = useCallback(() => {
+    if (selectedVectorPointIdx === null) return;
+    setVectorPenPoints((prev) => {
+      const idx = selectedVectorPointIdx;
+      if (idx < 0 || idx >= prev.length) return prev;
+      const next = [...prev];
+      const pt = next[idx];
+      const isCurved =
+        Math.hypot(pt.outX - pt.x, pt.outY - pt.y) > 2 ||
+        Math.hypot(pt.inX - pt.x, pt.inY - pt.y) > 2;
+      if (isCurved) {
+        next[idx] = { ...pt, inX: pt.x, inY: pt.y, outX: pt.x, outY: pt.y };
+      } else {
+        const n = prev.length;
+        const prevPt = prev[(idx - 1 + n) % n];
+        const nextPt = prev[(idx + 1) % n];
+        const tx = (nextPt.x - prevPt.x) * 0.22;
+        const ty = (nextPt.y - prevPt.y) * 0.22;
+        next[idx] = {
+          ...pt,
+          inX: pt.x - tx,
+          inY: pt.y - ty,
+          outX: pt.x + tx,
+          outY: pt.y + ty,
+        };
+      }
+      return next;
+    });
+  }, [selectedVectorPointIdx]);
+
+  const handleDeleteSelectedVectorPoint = useCallback(() => {
+    if (selectedVectorPointIdx === null) return;
+    setVectorPenPoints((prev) => {
+      if (prev.length <= 2 || selectedVectorPointIdx >= prev.length) return prev;
+      return prev.filter((_, i) => i !== selectedVectorPointIdx);
+    });
+    setSelectedVectorPointIdx(null);
+  }, [selectedVectorPointIdx]);
+
+  // Vector Pen Drawing: Commit live path (preserving full editable corners for post-drawing editing!)
   const handleCommitVectorPen = useCallback(() => {
     if (vectorPenPoints.length < 2) {
       setToast('ارسم نقطتين على الأقل بقلم الفيكتور أولاً');
@@ -2966,18 +3815,21 @@ export default function App() {
       vectorPen.cornerStyle,
       vectorPen.cornerRadius
     );
+    const primaryColor = vectorPen.strokeEnabled
+      ? vectorPen.strokeColor
+      : vectorPen.fillColor || activeColorHex;
     const svgMarkup = buildVectorPenSvgDocument(
       pathD,
       currentPage.width,
       currentPage.height,
-      activeColorHex,
+      primaryColor,
       vectorPen
     );
 
     const canvas = createCanvas(currentPage.width, currentPage.height);
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      renderVectorPenToCanvas(ctx, pathD, activeColorHex, vectorPen);
+      renderVectorPenToCanvas(ctx, pathD, primaryColor, vectorPen);
     }
 
     const cornerNames: Record<VectorPenSettings['cornerStyle'], string> = {
@@ -2987,36 +3839,86 @@ export default function App() {
       scallop: 'مقوّسة',
     };
 
-    pushHistory('Vector Pen Shape');
-    const newLayer = createBlankRasterLayer(
-      currentPage.width,
-      currentPage.height,
-      `رسم فيكتور (${cornerNames[vectorPen.cornerStyle]})`
-    );
-    newLayer.canvas = canvas;
-    newLayer.originalCanvas = cloneCanvas(canvas);
-    newLayer.vectorStrokeMeta = {
-      kind: vectorPen.fillEnabled ? 'shape' : 'path',
+    const isShape = Boolean(vectorPen.closed || vectorPen.fillEnabled);
+    const preservedMeta = {
+      kind: (isShape ? 'shape' : 'path') as 'path' | 'shape',
       points: [],
       svgPathD: pathD,
       svgMarkup,
-      color: activeColorHex,
+      color: primaryColor,
       brushSnapshot: { ...brush },
+      bezierPoints: vectorPenPoints.map((pt) => ({ ...pt })),
+      vectorPenSettings: {
+        ...vectorPen,
+        editCornersMode: false,
+        pullMode: false,
+        joinPointsMode: false,
+      },
     };
 
-    mutateCurrentPage((p) => ({
-      ...p,
-      layers: [...p.layers, newLayer],
-      activeLayerId: newLayer.id,
-    }));
+    pushHistory(editingVectorLayerId ? 'Edit Vector Corners' : 'Vector Pen Shape');
+
+    if (editingVectorLayerId) {
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === editingVectorLayerId && l.type === 'raster'
+            ? {
+                ...l,
+                name: isShape ? `شكل فيكتور (${cornerNames[vectorPen.cornerStyle]})` : l.name,
+                x: 0,
+                y: 0,
+                scaleX: 1,
+                scaleY: 1,
+                canvas,
+                originalCanvas: cloneCanvas(canvas),
+                vectorStrokeMeta: preservedMeta,
+              }
+            : l
+        ),
+        activeLayerId: editingVectorLayerId,
+      }));
+      setToast('تم حفظ تعديل الفيكتور على الطبقة');
+    } else {
+      const newLayer = createBlankRasterLayer(
+        currentPage.width,
+        currentPage.height,
+        isShape
+          ? `شكل فيكتور (${cornerNames[vectorPen.cornerStyle]})`
+          : `خط فيكتور (${cornerNames[vectorPen.cornerStyle]})`
+      );
+      newLayer.canvas = canvas;
+      newLayer.originalCanvas = cloneCanvas(canvas);
+      newLayer.vectorStrokeMeta = preservedMeta;
+
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: [...p.layers, newLayer],
+        activeLayerId: newLayer.id,
+      }));
+      setToast(
+        isShape
+          ? 'تم تثبيت شكل الفيكتور المغلق — انقر مزدوجاً لتعديل زواياه بأي وقت'
+          : 'تم تثبيت خط الفيكتور — يمكنك توصيل أطرافه لتحويله إلى شكل مغلق'
+      );
+    }
+
     setVectorPenPoints([]);
-    setVectorPen((prev) => ({ ...prev, pullMode: false }));
+    setEditingVectorLayerId(null);
+    setSelectedVectorPointIdx(null);
+    setJoinPointSelection([]);
+    setVectorPen((prev) => ({
+      ...prev,
+      pullMode: false,
+      editCornersMode: false,
+      joinPointsMode: false,
+    }));
     setDupChordArmed(false);
     setActiveTool('move');
-    setToast('تم تثبيت رسم الفيكتور كطبقة جديدة بنجاح');
   }, [
     vectorPenPoints,
     vectorPen,
+    editingVectorLayerId,
     currentPage.width,
     currentPage.height,
     activeColorHex,
@@ -3081,59 +3983,288 @@ export default function App() {
     return comp;
   }, [activeLayer, currentPage]);
 
-  // Image-to-Vector Studio: Insert traced & polygon-reduced SVG cleanly onto canvas as a Vector Layer
-  const handleInsertVectorizedSvg = useCallback(
-    (result: VectorizeResult, label: string) => {
-      const blob = new Blob([result.svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
+  // Pattern Brush & Pattern Path Studio handlers
+  const handleChangePatternBrush = useCallback((patch: Partial<PatternBrushSettings>) => {
+    setPatternBrush((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const ensurePatternTileUrl = useCallback((): string | null => {
+    if (patternBrush.imageDataUrl) return patternBrush.imageDataUrl;
+    const starter = buildStarterPatternDataUrl('arabesque', activeColorHex || '#c8a96a');
+    if (starter) {
+      setPatternBrush((prev) => ({ ...prev, imageDataUrl: starter, imageName: 'زخرفة جاهزة' }));
+      getCachedPatternImage(starter);
+    }
+    return starter;
+  }, [patternBrush.imageDataUrl, activeColorHex]);
+
+  const handleActivatePatternBrush = useCallback(() => {
+    ensurePatternTileUrl();
+    setActiveTool('pattern-brush');
+    setToast('فرشاة النمط نشطة — ارسم بحرية على اللوحة لتكرار الصورة وتدويرها مع المنحنى');
+  }, [ensurePatternTileUrl]);
+
+  const handleDrawNewPatternPath = useCallback(() => {
+    ensurePatternTileUrl();
+    setVectorPen((prev) => ({
+      ...prev,
+      editCornersMode: false,
+      joinPointsMode: false,
+      pullMode: false,
+    }));
+    setActiveTool('vector-pen');
+    setToast('ارسم مساراً بقلم الفيكتور ثم اضغط «تحويل المسار لمسار نمط»');
+  }, [ensurePatternTileUrl]);
+
+  const handleCaptureActiveLayerAsPattern = useCallback(() => {
+    const src = handleCaptureActiveLayerForVectorize();
+    if (!src) {
+      setToast('لا توجد طبقة صالحة لالتقاط النمط منها');
+      return;
+    }
+    const dataUrl = trimImageToPatternDataUrl(src, 220);
+    if (!dataUrl) {
+      setToast('الطبقة الحالية فارغة — اختر طبقة تحتوي على صورة أو شكل');
+      return;
+    }
+    const label = activeLayer?.name || 'الطبقة الحالية';
+    getCachedPatternImage(dataUrl);
+    setPatternBrush((prev) => ({
+      ...prev,
+      imageDataUrl: dataUrl,
+      imageName: label,
+    }));
+    setToast(`تم التقاط «${label}» كنمط جاهز للفرشاة والمسار`);
+  }, [handleCaptureActiveLayerForVectorize, activeLayer]);
+
+  const canApplyPatternToPath =
+    vectorPenPoints.length >= 2 ||
+    Boolean(
+      activeLayer &&
+        activeLayer.type === 'raster' &&
+        activeLayer.vectorStrokeMeta?.bezierPoints &&
+        activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+    );
+
+  const handleApplyPatternToPath = useCallback(() => {
+    let sourcePts: BezierPoint[] = [];
+    let isClosed = false;
+    let fromLivePen = false;
+
+    if (vectorPenPoints.length >= 2) {
+      sourcePts = vectorPenPoints;
+      isClosed = vectorPen.closed;
+      fromLivePen = true;
+    } else if (
+      activeLayer &&
+      activeLayer.type === 'raster' &&
+      activeLayer.vectorStrokeMeta?.bezierPoints &&
+      activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+    ) {
+      const sx = activeLayer.scaleX;
+      const sy = activeLayer.scaleY;
+      const ox = activeLayer.x;
+      const oy = activeLayer.y;
+      sourcePts = activeLayer.vectorStrokeMeta.bezierPoints.map((pt) => ({
+        ...pt,
+        x: ox + pt.x * sx,
+        y: oy + pt.y * sy,
+        inX: ox + pt.inX * sx,
+        inY: oy + pt.inY * sy,
+        outX: ox + pt.outX * sx,
+        outY: oy + pt.outY * sy,
+      }));
+      isClosed = Boolean(activeLayer.vectorStrokeMeta.vectorPenSettings?.closed);
+    }
+
+    if (sourcePts.length < 2) {
+      setToast('ارسم مساراً بقلم الفيكتور أو حدد طبقة فيكتور أولاً لتحويلها لمسار نمط');
+      return;
+    }
+
+    const tileUrl = ensurePatternTileUrl();
+    if (!tileUrl) {
+      setToast('اختر صورة للنمط أولاً');
+      return;
+    }
+
+    const polyline = sampleBezierPointsToPolyline(sourcePts, isClosed, 3);
+    if (polyline.length < 2) return;
+
+    const finalizePatternPath = (tileImg: HTMLImageElement) => {
+      const canvas = createCanvas(currentPage.width, currentPage.height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        renderPatternAlongPolyline(ctx, tileImg, polyline, patternBrush, isClosed);
+      }
+
+      pushHistory('Pattern Path');
+      const layer = createBlankRasterLayer(
+        currentPage.width,
+        currentPage.height,
+        `مسار النمط: ${patternBrush.imageName || 'نمط'}`
+      );
+      layer.canvas = canvas;
+      layer.originalCanvas = cloneCanvas(canvas);
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: [...p.layers, layer],
+        activeLayerId: layer.id,
+      }));
+      if (fromLivePen) {
+        setVectorPenPoints([]);
+        setEditingVectorLayerId(null);
+        setSelectedVectorPointIdx(null);
+      }
+      setActiveTool('move');
+      setToast(
+        patternBrush.followPathRotation
+          ? 'تم تحويل المسار إلى مسار نمط مع مراعاة الدوران على المنحنى'
+          : 'تم تحويل المسار إلى مسار نمط'
+      );
+    };
+
+    const cached = getCachedPatternImage(tileUrl);
+    if (cached) {
+      finalizePatternPath(cached);
+    } else {
       const img = new Image();
-      img.onload = () => {
-        const targetMaxW = Math.round(currentPage.width * 0.72);
-        const targetMaxH = Math.round(currentPage.height * 0.72);
-        const scale = Math.min(targetMaxW / Math.max(1, result.width), targetMaxH / Math.max(1, result.height));
-        const drawW = Math.max(24, Math.round(result.width * scale));
-        const drawH = Math.max(24, Math.round(result.height * scale));
-        const ox = Math.round((currentPage.width - drawW) / 2);
-        const oy = Math.round((currentPage.height - drawH) / 2);
+      img.onload = () => finalizePatternPath(img);
+      img.onerror = () => setToast('تعذر تحميل صورة النمط');
+      img.src = tileUrl;
+    }
+  }, [
+    vectorPenPoints,
+    vectorPen.closed,
+    activeLayer,
+    ensurePatternTileUrl,
+    currentPage.width,
+    currentPage.height,
+    patternBrush,
+    pushHistory,
+    mutateCurrentPage,
+  ]);
 
-        const canvas = createCanvas(currentPage.width, currentPage.height);
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(img, ox, oy, drawW, drawH);
-        }
-        URL.revokeObjectURL(url);
+  // Image-to-Vector Studio: Insert traced & gradient-fitted SVG cleanly onto canvas (single or separate shape layers)
+  const handleInsertVectorizedSvg = useCallback(
+    (result: VectorizeResult, label: string, separateLayers = false) => {
+      const targetMaxW = Math.round(currentPage.width * 0.72);
+      const targetMaxH = Math.round(currentPage.height * 0.72);
+      const scale = Math.min(
+        targetMaxW / Math.max(1, result.width),
+        targetMaxH / Math.max(1, result.height)
+      );
+      const drawW = Math.max(24, Math.round(result.width * scale));
+      const drawH = Math.max(24, Math.round(result.height * scale));
+      const ox = Math.round((currentPage.width - drawW) / 2);
+      const oy = Math.round((currentPage.height - drawH) / 2);
 
-        pushHistory('Image to Vector');
-        const layer = createBlankRasterLayer(
-          currentPage.width,
-          currentPage.height,
-          `فيكتور: ${label} (${result.reducedVertexCount} نقطة)`
-        );
-        layer.canvas = canvas;
-        layer.originalCanvas = cloneCanvas(canvas);
-        layer.vectorStrokeMeta = {
-          kind: 'shape',
-          points: [],
-          svgPathD: result.paths.map((p) => p.d).join(' '),
-          svgMarkup: result.svgMarkup,
-          color: result.palette[0] || activeColorHex,
-          brushSnapshot: { ...brush },
-        };
-        mutateCurrentPage((p) => ({
-          ...p,
-          layers: [...p.layers, layer],
-          activeLayerId: layer.id,
-        }));
-        setActiveTool('move');
-        setToast(
-          `تم تحويل الصورة إلى فيكتور بتقليل بوليجونز ذكي (${result.reductionPercent}% توفير)`
-        );
-      };
-      img.onerror = () => {
-        URL.revokeObjectURL(url);
-        setToast('تعذر إدراج الشكل الفيكتور');
-      };
-      img.src = url;
+      const loadSvgImage = (svgMarkup: string): Promise<HTMLImageElement> =>
+        new Promise((resolve, reject) => {
+          const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = () => {
+            URL.revokeObjectURL(url);
+            resolve(img);
+          };
+          img.onerror = (err) => {
+            URL.revokeObjectURL(url);
+            reject(err);
+          };
+          img.src = url;
+        });
+
+      if (separateLayers && result.paths.length > 1) {
+        Promise.all(
+          result.paths.map(async (pathLayer, idx) => {
+            const singleSvg = buildSingleVectorShapeSvg(pathLayer, result.width, result.height);
+            const img = await loadSvgImage(singleSvg);
+            const canvas = createCanvas(currentPage.width, currentPage.height);
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(img, ox, oy, drawW, drawH);
+            }
+            const layer = createBlankRasterLayer(
+              currentPage.width,
+              currentPage.height,
+              `${label} · شكل ${idx + 1} (${pathLayer.gradient ? 'تدرج' : pathLayer.color})`
+            );
+            layer.canvas = canvas;
+            layer.originalCanvas = cloneCanvas(canvas);
+            layer.vectorStrokeMeta = {
+              kind: 'shape',
+              points: [],
+              svgPathD: pathLayer.d,
+              svgMarkup: singleSvg,
+              color: pathLayer.color || activeColorHex,
+              brushSnapshot: { ...brush },
+            };
+            return layer;
+          })
+        )
+          .then((newLayers) => {
+            if (newLayers.length === 0) return;
+            pushHistory('Image to Vector Shapes');
+            mutateCurrentPage((p) => ({
+              ...p,
+              layers: [...p.layers, ...newLayers],
+              activeLayerId: newLayers[newLayers.length - 1].id,
+            }));
+            setActiveTool('move');
+            setToast(
+              result.gradientCount > 0
+                ? `تم إدراج ${newLayers.length} أشكال فيكتور منفصلة (${result.gradientCount} بتدرج لوني ذكي)`
+                : `تم إدراج ${newLayers.length} أشكال فيكتور منفصلة`
+            );
+          })
+          .catch(() => {
+            setToast('تعذر إدراج الأشكال الفيكتور المنفصلة');
+          });
+        return;
+      }
+
+      loadSvgImage(result.svgMarkup)
+        .then((img) => {
+          const canvas = createCanvas(currentPage.width, currentPage.height);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, ox, oy, drawW, drawH);
+          }
+
+          pushHistory('Image to Vector');
+          const layer = createBlankRasterLayer(
+            currentPage.width,
+            currentPage.height,
+            result.gradientCount > 0
+              ? `فيكتور تدرجي: ${label} (${result.paths.length} أشكال)`
+              : `فيكتور: ${label} (${result.reducedVertexCount} نقطة)`
+          );
+          layer.canvas = canvas;
+          layer.originalCanvas = cloneCanvas(canvas);
+          layer.vectorStrokeMeta = {
+            kind: 'shape',
+            points: [],
+            svgPathD: result.paths.map((p) => p.d).join(' '),
+            svgMarkup: result.svgMarkup,
+            color: result.palette[0] || activeColorHex,
+            brushSnapshot: { ...brush },
+          };
+          mutateCurrentPage((p) => ({
+            ...p,
+            layers: [...p.layers, layer],
+            activeLayerId: layer.id,
+          }));
+          setActiveTool('move');
+          setToast(
+            result.gradientCount > 0
+              ? `تم تحويل الصورة إلى ${result.paths.length} أشكال فيكتور مع ${result.gradientCount} تدرجات لونية ذكية`
+              : `تم تحويل الصورة إلى فيكتور بتقليل بوليجونز ذكي (${result.reductionPercent}% توفير)`
+          );
+        })
+        .catch(() => {
+          setToast('تعذر إدراج الشكل الفيكتور');
+        });
     },
     [currentPage.width, currentPage.height, activeColorHex, brush, pushHistory, mutateCurrentPage]
   );
@@ -3566,7 +4697,172 @@ export default function App() {
       layers: [fx, ...p.layers],
       activeLayerId: fx.id,
     }));
-    setToast('Added Independent Effect Layer — drag it over any layers below');
+    setToast('تمت إضافة طبقة مؤثرات حية مستقلة — اسحبها فوق أي شكل قديم أو جديد');
+  };
+
+  const handleAddMovingBlurLens = (shape: EffectMaskShape = 'circle') => {
+    pushHistory('إضافة عدسة ضبابية متحركة');
+    const fx = createEffectLayer(
+      currentPage.width,
+      currentPage.height,
+      shape === 'circle'
+        ? 'عدسة ضبابية دائرية حية'
+        : shape === 'svg'
+        ? 'ماسك ضبابية قلب حي'
+        : 'نافذة ضبابية بلورية حية',
+      shape,
+      shape === 'custom-selection' ? selectionMask : null
+    );
+    fx.effects = { ...DEFAULT_EFFECTS, blur: 0 };
+    fx.effectStack = [
+      {
+        id: `fx-frost-${Date.now()}`,
+        kind: 'frosted-glass',
+        label: 'زجاج بلوري (Frosted)',
+        enabled: true,
+        intensity: 18,
+        color: '#ffffff',
+      },
+      {
+        id: `fx-contrast-${Date.now() + 1}`,
+        kind: 'contrast-punch',
+        label: 'تباين حاد (Contrast)',
+        enabled: true,
+        intensity: 14,
+      },
+    ];
+    if (shape === 'rect') {
+      fx.mask.borderRadius = 28;
+      fx.mask.width = 270;
+      fx.mask.height = 200;
+    } else if (shape === 'svg') {
+      fx.mask.svgPath = SVG_MASK_PRESETS[0].path;
+      fx.mask.svgPresetName = SVG_MASK_PRESETS[0].name;
+      fx.mask.width = 240;
+      fx.mask.height = 225;
+    } else {
+      fx.mask.width = 240;
+      fx.mask.height = 240;
+    }
+    fx.mask.x = Math.round((currentPage.width - fx.mask.width) / 2);
+    fx.mask.y = Math.round((currentPage.height - fx.mask.height) / 2);
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: [fx, ...p.layers],
+      activeLayerId: fx.id,
+    }));
+    setActiveTool('move');
+    setRightDrawerTab('effects');
+    setToast('تمت إضافة طبقة ضبابية متحركة حية — اسحبها فوق أي شكل جديد أو قديم لتطبيق الضبابية فوراً');
+  };
+
+  const handleAddMultiEffectStackLayer = () => {
+    pushHistory('إضافة طبقة مجموعة مؤثرات (Multi-FX)');
+    const fx = createEffectLayer(
+      currentPage.width,
+      currentPage.height,
+      'مجموعة مؤثرات متعددة (Multi-FX)',
+      'circle',
+      null
+    );
+    fx.effects = { ...DEFAULT_EFFECTS, blur: 0 };
+    fx.effectStack = [
+      { id: `fx-b-${Date.now()}`, kind: 'blur', label: 'ضبابية حية (Blur)', enabled: true, intensity: 12 },
+      { id: `fx-g-${Date.now() + 1}`, kind: 'glow', label: 'توهج (Glow)', enabled: true, intensity: 40 },
+      { id: `fx-h-${Date.now() + 2}`, kind: 'hue-shift', label: 'تدوير ألوان (Hue)', enabled: true, intensity: 95 },
+    ];
+    fx.mask.width = 250;
+    fx.mask.height = 250;
+    fx.mask.x = Math.round((currentPage.width - 250) / 2);
+    fx.mask.y = Math.round((currentPage.height - 250) / 2);
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: [fx, ...p.layers],
+      activeLayerId: fx.id,
+    }));
+    setActiveTool('move');
+    setRightDrawerTab('effects');
+    setToast('تمت إضافة طبقة مجموعة مؤثرات (ضبابية + توهج + تدوير ألوان) — يمكنك تعديلها أو قصها داخل أي شكل');
+  };
+
+  const handleAddContainerMaskShape = (shape: 'heart' | 'circle' | 'rounded') => {
+    pushHistory('إضافة طبقة ماسك حاوي مع طبقة مقصوصة داخله');
+    const base = createBlankRasterLayer(
+      currentPage.width,
+      currentPage.height,
+      shape === 'heart'
+        ? 'طبقة ماسك حاوي · قلب'
+        : shape === 'circle'
+        ? 'طبقة ماسك حاوي · دائرة'
+        : 'طبقة ماسك حاوي · بطاقة'
+    );
+    const ctx = base.canvas.getContext('2d');
+    if (ctx) {
+      const cx = currentPage.width * 0.5;
+      const cy = currentPage.height * 0.5;
+      ctx.save();
+      const grad = ctx.createLinearGradient(cx - 120, cy - 120, cx + 120, cy + 120);
+      grad.addColorStop(0, '#ec4899');
+      grad.addColorStop(1, '#7c3aed');
+      ctx.fillStyle = grad;
+      if (shape === 'heart') {
+        ctx.translate(cx - 115, cy - 108);
+        ctx.scale(2.3, 2.2);
+        ctx.fill(new Path2D(SVG_MASK_PRESETS[0].path));
+      } else if (shape === 'circle') {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 115, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.roundRect(cx - 135, cy - 105, 270, 210, 34);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+    base.originalCanvas = cloneCanvas(base.canvas);
+
+    const clippedFx = createEffectLayer(
+      currentPage.width,
+      currentPage.height,
+      'مؤثر مقصوص داخل الشكل ↳',
+      'rect',
+      null
+    );
+    clippedFx.clipToBelow = true;
+    clippedFx.effects = { ...DEFAULT_EFFECTS, blur: 0 };
+    clippedFx.effectStack = [
+      { id: `fx-clip-b-${Date.now()}`, kind: 'frosted-glass', label: 'زجاج بلوري (Frosted)', enabled: true, intensity: 14, color: '#38bdf8' },
+      { id: `fx-clip-g-${Date.now() + 1}`, kind: 'glow', label: 'توهج (Glow)', enabled: true, intensity: 48 },
+    ];
+    clippedFx.mask.x = 0;
+    clippedFx.mask.y = 0;
+    clippedFx.mask.width = currentPage.width;
+    clippedFx.mask.height = currentPage.height;
+
+    mutateCurrentPage((p) => ({
+      ...p,
+      layers: [clippedFx, base, ...p.layers],
+      activeLayerId: clippedFx.id,
+    }));
+    setRightDrawerTab('layers');
+    setToast('تم إنشاء ماسك حاوي + طبقة مؤثرات مقصوصة بداخله (↳) — كل ما داخلها يُحصر داخل الشكل فقط');
+  };
+
+  const handleSelectWorkspaceTab = (tab: WorkspaceModeTab) => {
+    setWorkspaceTab(tab);
+    if (tab === 'vector') {
+      setLeftPanelTab('calligraphy');
+      setVectorSubTabRequest('pen');
+      setActiveTool('vector-pen');
+      setVectorPen((prev) => ({ ...prev, editCornersMode: false, pullMode: false }));
+    } else if (tab === 'effects') {
+      setRightDrawerTab('effects');
+    } else if (tab === 'photo') {
+      setRightDrawerTab('layers');
+    } else if (tab === 'materials3d') {
+      setRightDrawerTab('3d');
+    }
   };
 
   const handleDeleteLayer = (id: string) => {
@@ -3946,6 +5242,8 @@ export default function App() {
         return 'Split-Line Selection · Drag dividing line across shape to select one side';
       case 'brush':
         return `Brush (${brush.preset}, ${brush.size.toFixed(1)}px, Taper ${brush.tapering}%) · Alt+Click لسحب اللون`;
+      case 'pattern-brush':
+        return `فرشاة النمط (${patternBrush.imageName}, حجم ${patternBrush.size}px) · اسحب على اللوحة لتكرار الصورة مع الدوران والانحناء`;
       case 'fill':
         return fillMode === 'selection'
           ? 'أداة التعبئة (G) · وضع «كل المحدد» — اضغط الكانفاس لتعبئة المساحة المحددة باللون النشط'
@@ -3986,6 +5284,8 @@ export default function App() {
     brush.preset,
     brush.size,
     brush.tapering,
+    patternBrush.imageName,
+    patternBrush.size,
     cloneSettings.sourcePoint,
     cloneSettings.pickSourceMode,
     cloneSettings.flipH,
@@ -4205,6 +5505,12 @@ export default function App() {
         onDecreaseFontScale={handleDecreaseFontScale}
         onIncreaseFontScale={handleIncreaseFontScale}
         onResetFontScale={handleResetFontScale}
+        uiTextPx={uiSizing.textPx}
+        uiIconPx={uiSizing.iconPx}
+        uiBtnH={uiSizing.btnH}
+        uiLineH={uiSizing.lineH}
+        onChangeUiSizing={handleChangeUiSizing}
+        onResetUiSizing={handleResetUiSizing}
         isSplitBrowserOpen={isSplitBrowserOpen}
         onToggleSplitBrowser={() => {
           setIsSplitBrowserOpen((prev) => {
@@ -4257,6 +5563,7 @@ export default function App() {
           setToast('تم فتح فلاتر وتحرير واستبدال ألوان الصورة ✓');
         }}
         libraryCount={imageLibrary.length}
+        onNotify={setToast}
         pageWidth={currentPage.width}
         pageHeight={currentPage.height}
         onResizePage={handleResizePage}
@@ -4271,6 +5578,8 @@ export default function App() {
         onOpenExportModal={() => setShowExportModal(true)}
         onOpenReadyHtmlModal={() => handleOpenReadyHtmlModal()}
         onOpenGitHubPublish={() => setShowGitHubPublishModal(true)}
+        isWebHtmlEditorOpen={showWebHtmlEditor}
+        onOpenWebHtmlEditor={() => setShowWebHtmlEditor(true)}
         isGuideOpen={showGuideModal}
         onOpenGuide={() => {
           setGuideInitialTab('tools');
@@ -4278,6 +5587,108 @@ export default function App() {
         }}
         showRadialMenus={showRadialMenus}
         onToggleRadialMenus={() => setShowRadialMenus((v) => !v)}
+      />
+
+      {/* 5 Top Workspace Mode Tabs Bar (Vector/SVG | Live Effects/Masks | Photo Processing | 3D/Materials | View All) */}
+      <WorkspaceModeTabsBar
+        activeTab={workspaceTab}
+        onSelectTab={handleSelectWorkspaceTab}
+        activeTool={activeTool}
+        onSelectTool={handleSelectTool}
+        onOpenVectorShapes={() => setLeftPanelTab('shapes')}
+        onOpenVectorBrushes={() => {
+          setLeftPanelTab('calligraphy');
+          setVectorSubTabRequest('brushes');
+        }}
+        onOpenPatternBrush={() => {
+          setLeftPanelTab('calligraphy');
+          setVectorSubTabRequest('pattern');
+          handleActivatePatternBrush();
+        }}
+        onApplyPatternToPath={handleApplyPatternToPath}
+        canApplyPatternToPath={canApplyPatternToPath}
+        onOpenRevolve3D={() => {
+          setLeftPanelTab('calligraphy');
+          setVectorSubTabRequest('revolve3d');
+        }}
+        onOpenImageToVector={() => {
+          setLeftPanelTab('calligraphy');
+          setVectorSubTabRequest('trace');
+        }}
+        onExportVectorSvg={handleDownloadActiveVectorSvg}
+        onAddMovingBlurLens={handleAddMovingBlurLens}
+        onAddMultiEffectStackLayer={handleAddMultiEffectStackLayer}
+        onAddContainerMaskShape={handleAddContainerMaskShape}
+        canToggleClipToBelow={Boolean(
+          activeLayer &&
+            currentPage.layers.findIndex((l) => l.id === activeLayer.id) <
+              currentPage.layers.length - 1
+        )}
+        isClippedToBelow={Boolean(activeLayer?.clipToBelow)}
+        onToggleClipToBelow={() => {
+          if (activeLayer) {
+            handleUpdateLayer(activeLayer.id, { clipToBelow: !activeLayer.clipToBelow });
+            setToast(
+              !activeLayer.clipToBelow
+                ? 'تم قص الطبقة داخل شكل الماسك أسفلها (ماسك حاوي ↳)'
+                : 'تم فك قص الطبقة عن الماسك أسفلها'
+            );
+          }
+        }}
+        hasSelection={Boolean(selectionMask)}
+        onSelectionToMask={() => executeSelectionAction('mask')}
+        onBackgroundRemove={handleBackgroundRemoveCrop}
+        onOpenColorFilters={() => {
+          setRightDrawerTab('effects');
+          setColorEditorSubTab('filters');
+        }}
+        isLeather3DOpen={isLeather3DOpen}
+        onToggleLeather3D={() => {
+          setIsLeather3DOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setIsSplitBrowserOpen(false);
+              setIsMaterialForgeOpen(false);
+              setLeather3DWidth(
+                Math.max(440, Math.min(780, Math.round(window.innerWidth * 0.56)))
+              );
+            }
+            return next;
+          });
+        }}
+        isMaterialForgeOpen={isMaterialForgeOpen}
+        onToggleMaterialForge={() => {
+          setIsMaterialForgeOpen((prev) => {
+            const next = !prev;
+            if (next) {
+              setIsSplitBrowserOpen(false);
+              setIsLeather3DOpen(false);
+              setMaterialForgeWidth(
+                Math.max(420, Math.min(760, Math.round(window.innerWidth * 0.54)))
+              );
+            }
+            return next;
+          });
+        }}
+        onOpen3DAnglesDrawer={() => setRightDrawerTab('3d')}
+        onOpenCodeStyleDrawer={() => setRightDrawerTab('code')}
+        vectorPen={vectorPen}
+        onChangeVectorPen={handleChangeVectorPen}
+        vectorPenPointCount={vectorPenPoints.length}
+        canEditActiveVectorCorners={Boolean(
+          activeLayer &&
+            activeLayer.type === 'raster' &&
+            activeLayer.vectorStrokeMeta?.bezierPoints &&
+            activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+        )}
+        onEditVectorCorners={handleEditVectorCorners}
+        onToggleJoinPointsMode={handleToggleJoinPointsMode}
+        onShapeBooleanOp={handleShapeBooleanOp}
+        canBooleanShapes={
+          currentPage.layers.filter((l) => l.type === 'raster' && l.visible && !l.locked).length >=
+          2
+        }
+        onCommitVectorPen={handleCommitVectorPen}
       />
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -4308,7 +5719,10 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLeftPanelTab('calligraphy')}
+                  onClick={() => {
+                    setLeftPanelTab('calligraphy');
+                    if (activeTool === 'move') setActiveTool('vector-pen');
+                  }}
                   className={`px-1 py-1.5 rounded-md text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
                     leftPanelTab === 'calligraphy'
                       ? 'bg-[var(--studio-surface)] text-[var(--studio-text)] border border-[var(--studio-border)] shadow-xs'
@@ -4356,20 +5770,64 @@ export default function App() {
                       setToast('قلم الرسم بالفيكتور نشط — انقر لإضافة نقاط واضغط Ctrl+D لوضعية الشد والميلان');
                     }}
                     vectorPen={vectorPen}
-                    onChangeVectorPen={(patch) =>
-                      setVectorPen((prev) => ({ ...prev, ...patch }))
-                    }
+                    onChangeVectorPen={handleChangeVectorPen}
                     vectorPenPointCount={vectorPenPoints.length}
                     isPullModeActive={Boolean(dupChordArmed || vectorPen.pullMode)}
                     onUndoVectorPenPoint={() =>
                       setVectorPenPoints((prev) => prev.slice(0, -1))
                     }
-                    onClearVectorPen={() => setVectorPenPoints([])}
+                    onClearVectorPen={handleClearVectorPen}
                     onCommitVectorPen={handleCommitVectorPen}
                     onDownloadVectorPenSvg={handleDownloadVectorPenSvg}
+                    canEditActiveVectorCorners={Boolean(
+                      activeLayer &&
+                        activeLayer.type === 'raster' &&
+                        activeLayer.vectorStrokeMeta?.bezierPoints &&
+                        activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+                    )}
+                    onEditVectorCorners={handleEditVectorCorners}
+                    editingVectorLayerId={editingVectorLayerId}
+                    selectedVectorPointIdx={selectedVectorPointIdx}
+                    selectedVectorCornerStyle={
+                      selectedVectorPointIdx !== null
+                        ? vectorPenPoints[selectedVectorPointIdx]?.cornerStyle
+                        : undefined
+                    }
+                    selectedVectorCornerRadius={
+                      selectedVectorPointIdx !== null
+                        ? vectorPenPoints[selectedVectorPointIdx]?.cornerRadius
+                        : undefined
+                    }
+                    onUpdateSelectedVectorCorner={handleUpdateSelectedVectorCorner}
+                    onToggleSelectedCornerSmooth={handleToggleSelectedCornerSmooth}
+                    onDeleteSelectedVectorPoint={handleDeleteSelectedVectorPoint}
+                    onToggleJoinPointsMode={handleToggleJoinPointsMode}
+                    joinPointSelectionCount={joinPointSelection.length}
+                    onExecuteJoinOrMergePoints={handleExecuteJoinOrMergePoints}
+                    onClearJoinPointSelection={() => setJoinPointSelection([])}
+                    onShapeBooleanOp={handleShapeBooleanOp}
+                    onActivateStraightLineSplit={() => {
+                      setActiveTool('slice-line');
+                      setToast('التقسيم بخط مستقيم نشط — اسحب خطاً عبر الشكل (اضغط Shift لخط أفقي/عمودي)');
+                    }}
+                    isStraightLineSplitActive={activeTool === 'slice-line'}
+                    availableShapeLayers={currentPage.layers
+                      .filter(
+                        (l): l is RasterLayer =>
+                          l.type === 'raster' && l.visible && !l.locked && l.id !== currentPage.activeLayerId
+                      )
+                      .map((l) => ({ id: l.id, name: l.name }))}
                     activeColorHex={activeColorHex}
                     onCaptureActiveLayerCanvas={handleCaptureActiveLayerForVectorize}
                     onInsertVectorizedSvg={handleInsertVectorizedSvg}
+                    patternBrush={patternBrush}
+                    onChangePatternBrush={handleChangePatternBrush}
+                    isPatternBrushActive={activeTool === 'pattern-brush'}
+                    onActivatePatternBrush={handleActivatePatternBrush}
+                    onDrawNewPatternPath={handleDrawNewPatternPath}
+                    onApplyPatternToPath={handleApplyPatternToPath}
+                    canApplyPatternToPath={canApplyPatternToPath}
+                    onCaptureActiveLayerAsPattern={handleCaptureActiveLayerAsPattern}
                     proceduralTexture={proceduralTexture}
                     onChangeProceduralTexture={setProceduralTexture}
                     onInsertRevolveSvg={handleInsertSvgMarkupToCanvas}
@@ -4546,6 +6004,7 @@ export default function App() {
                   setCloneSettings((prev) => ({ ...prev, ...patch }))
                 }
                 gradient={gradient}
+                patternBrush={patternBrush}
                 onChangeGradient={setGradient}
                 activeColorHex={activeColorHex}
                 selectionMask={selectionMask}
@@ -4564,11 +6023,12 @@ export default function App() {
                 bezierPoints={bezierPoints}
                 onChangeBezierPoints={setBezierPoints}
                 vectorPen={vectorPen}
-                onChangeVectorPen={(patch) =>
-                  setVectorPen((prev) => ({ ...prev, ...patch }))
-                }
+                onChangeVectorPen={handleChangeVectorPen}
                 vectorPenPoints={vectorPenPoints}
                 onChangeVectorPenPoints={setVectorPenPoints}
+                joinPointSelection={joinPointSelection}
+                onChangeJoinPointSelection={setJoinPointSelection}
+                onExecuteJoinOrMergePoints={handleExecuteJoinOrMergePoints}
                 polygonSelectPoints={polygonSelectPoints}
                 onChangePolygonSelectPoints={setPolygonSelectPoints}
                 onFinalizePolygonSelect={handleFinalizePolygonSelect}
@@ -4630,6 +6090,13 @@ export default function App() {
                 onPickEyedropperColor={handlePickEyedropperColor}
                 onFillSelection={handleFillSelection}
                 onFloodFillAtPoint={handleFloodFillAtPoint}
+                onEnsureDrawableLayer={handleEnsureDrawableLayer}
+                selectedVectorPointIdx={selectedVectorPointIdx}
+                onSelectVectorPointIdx={setSelectedVectorPointIdx}
+                editingVectorLayerId={editingVectorLayerId}
+                onRequestEditActiveVectorLayer={handleEditVectorCorners}
+                onCommitVectorPen={handleCommitVectorPen}
+                onClearVectorPen={handleClearVectorPen}
               />
 
               {/* Horizontal Pages Squares Strip at the Bottom (Desktop & Mobile!) */}
@@ -4893,20 +6360,64 @@ export default function App() {
               setToast('قلم الرسم بالفيكتور نشط — انقر لإضافة نقاط واضغط Ctrl+D لوضعية الشد والميلان');
             }}
             vectorPen={vectorPen}
-            onChangeVectorPen={(patch) =>
-              setVectorPen((prev) => ({ ...prev, ...patch }))
-            }
+            onChangeVectorPen={handleChangeVectorPen}
             vectorPenPointCount={vectorPenPoints.length}
             isPullModeActive={Boolean(dupChordArmed || vectorPen.pullMode)}
             onUndoVectorPenPoint={() =>
               setVectorPenPoints((prev) => prev.slice(0, -1))
             }
-            onClearVectorPen={() => setVectorPenPoints([])}
+            onClearVectorPen={handleClearVectorPen}
             onCommitVectorPen={handleCommitVectorPen}
             onDownloadVectorPenSvg={handleDownloadVectorPenSvg}
+            canEditActiveVectorCorners={Boolean(
+              activeLayer &&
+                activeLayer.type === 'raster' &&
+                activeLayer.vectorStrokeMeta?.bezierPoints &&
+                activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
+            )}
+            onEditVectorCorners={handleEditVectorCorners}
+            editingVectorLayerId={editingVectorLayerId}
+            selectedVectorPointIdx={selectedVectorPointIdx}
+            selectedVectorCornerStyle={
+              selectedVectorPointIdx !== null
+                ? vectorPenPoints[selectedVectorPointIdx]?.cornerStyle
+                : undefined
+            }
+            selectedVectorCornerRadius={
+              selectedVectorPointIdx !== null
+                ? vectorPenPoints[selectedVectorPointIdx]?.cornerRadius
+                : undefined
+            }
+            onUpdateSelectedVectorCorner={handleUpdateSelectedVectorCorner}
+            onToggleSelectedCornerSmooth={handleToggleSelectedCornerSmooth}
+            onDeleteSelectedVectorPoint={handleDeleteSelectedVectorPoint}
+            onToggleJoinPointsMode={handleToggleJoinPointsMode}
+            joinPointSelectionCount={joinPointSelection.length}
+            onExecuteJoinOrMergePoints={handleExecuteJoinOrMergePoints}
+            onClearJoinPointSelection={() => setJoinPointSelection([])}
+            onShapeBooleanOp={handleShapeBooleanOp}
+            onActivateStraightLineSplit={() => {
+              setActiveTool('slice-line');
+              setToast('التقسيم بخط مستقيم نشط — اسحب خطاً عبر الشكل (اضغط Shift لخط أفقي/عمودي)');
+            }}
+            isStraightLineSplitActive={activeTool === 'slice-line'}
+            availableShapeLayers={currentPage.layers
+              .filter(
+                (l): l is RasterLayer =>
+                  l.type === 'raster' && l.visible && !l.locked && l.id !== currentPage.activeLayerId
+              )
+              .map((l) => ({ id: l.id, name: l.name }))}
             activeColorHex={activeColorHex}
             onCaptureActiveLayerCanvas={handleCaptureActiveLayerForVectorize}
             onInsertVectorizedSvg={handleInsertVectorizedSvg}
+            patternBrush={patternBrush}
+            onChangePatternBrush={handleChangePatternBrush}
+            isPatternBrushActive={activeTool === 'pattern-brush'}
+            onActivatePatternBrush={handleActivatePatternBrush}
+            onDrawNewPatternPath={handleDrawNewPatternPath}
+            onApplyPatternToPath={handleApplyPatternToPath}
+            canApplyPatternToPath={canApplyPatternToPath}
+            onCaptureActiveLayerAsPattern={handleCaptureActiveLayerAsPattern}
             proceduralTexture={proceduralTexture}
             onChangeProceduralTexture={setProceduralTexture}
             onInsertRevolveSvg={handleInsertSvgMarkupToCanvas}
@@ -5060,6 +6571,19 @@ export default function App() {
         open={showGitHubPublishModal}
         lang={lang}
         onClose={() => setShowGitHubPublishModal(false)}
+        onNotify={setToast}
+      />
+
+      {/* Web HTML & GitHub Live Page Editor with Save & Launch */}
+      <WebHtmlEditorModal
+        open={showWebHtmlEditor}
+        lang={lang}
+        onClose={() => setShowWebHtmlEditor(false)}
+        onCaptureCanvasDataUrl={() => {
+          const comp = createCanvas(currentPage.width, currentPage.height);
+          renderComposite(comp, currentPage.layers, currentPage.width, currentPage.height);
+          return comp.toDataURL('image/png');
+        }}
         onNotify={setToast}
       />
     </div>

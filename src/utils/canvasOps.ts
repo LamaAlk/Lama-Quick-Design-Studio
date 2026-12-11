@@ -4,6 +4,7 @@ import {
   CloneStampSettings,
   CropRect,
   EffectLayer,
+  EffectStackItem,
   EditorLayer,
   GradientConfig,
   LayerEffects,
@@ -1125,11 +1126,40 @@ export function renderEffectLayerMask(
 }
 
 /**
+ * Renders an exact alpha silhouette mask for any base layer (Raster shape or Effect shape)
+ * so layers clipped to it (`clipToBelow: true`) never render a single pixel outside its shape.
+ */
+function renderLayerSilhouetteMask(
+  layer: EditorLayer,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  if (layer.type === 'effect') {
+    return renderEffectLayerMask(layer, width, height);
+  }
+  const maskCanvas = createCanvas(width, height);
+  const mCtx = maskCanvas.getContext('2d');
+  if (!mCtx) return maskCanvas;
+
+  // Render the raster layer's geometry (with its own transform & optional layer mask)
+  renderSingleRasterLayer(mCtx, { ...layer, opacity: 100, blendMode: 'source-over' }, width, height);
+  // Convert non-transparent pixels to solid mask alpha preserving anti-aliased edges
+  mCtx.save();
+  mCtx.globalCompositeOperation = 'source-in';
+  mCtx.fillStyle = '#ffffff';
+  mCtx.fillRect(0, 0, width, height);
+  mCtx.restore();
+  return maskCanvas;
+}
+
+/**
  * Main Layer Compositor:
  * Renders bottom-to-top:
  *  - Raster layers with position/scale transforms, element-level effects, tint, layer masks, opacity & blendMode
- *  - Independent Effect Layers that dynamically read everything rendered underneath them, apply effects,
- *    and composite the filtered pixels back through their customizable mask shape (Rect / Circle / SVG / Custom Selection)!
+ *  - Independent Effect Layers that dynamically read everything rendered underneath them (zero stored image copies!),
+ *    apply their single effects + multi-effect stack (`effectStack`), and composite back through their mask shape
+ *  - Clipping Mask Containers (`clipToBelow: true`) so both Raster Layers AND Effect Layers stay strictly inside
+ *    the exact silhouette of the base Mask Layer directly beneath them!
  */
 export function renderComposite(
   targetCanvas: HTMLCanvasElement,
@@ -1146,15 +1176,59 @@ export function renderComposite(
 
   ctx.clearRect(0, 0, width, height);
 
+  let clipBaseLayer: EditorLayer | null = null;
+  let clipBaseHidden = false;
+  let cachedClipMask: HTMLCanvasElement | null = null;
+
   // layers array is stored top-to-bottom for UI (index 0 = top layer), so iterate bottom-to-top
   for (let i = layers.length - 1; i >= 0; i--) {
     const layer = layers[i];
-    if (!layer.visible || layer.opacity <= 0) continue;
+    const isClipped = Boolean(layer.clipToBelow);
 
-    if (layer.type === 'raster') {
-      renderSingleRasterLayer(ctx, layer, width, height);
-    } else if (layer.type === 'effect') {
-      renderIndependentEffectLayer(ctx, targetCanvas, layer, width, height);
+    if (!isClipped) {
+      // This layer becomes the potential base mask container for any `clipToBelow` layers immediately above it
+      clipBaseLayer = layer;
+      cachedClipMask = null;
+      clipBaseHidden = !layer.visible || layer.opacity <= 0;
+      if (clipBaseHidden) continue;
+
+      if (layer.type === 'raster') {
+        renderSingleRasterLayer(ctx, layer, width, height);
+      } else if (layer.type === 'effect') {
+        renderIndependentEffectLayer(ctx, targetCanvas, layer, width, height, null);
+      }
+    } else {
+      if (!layer.visible || layer.opacity <= 0) continue;
+      if (!clipBaseLayer || clipBaseHidden) continue;
+
+      if (!cachedClipMask) {
+        cachedClipMask = renderLayerSilhouetteMask(clipBaseLayer, width, height);
+      }
+
+      if (layer.type === 'raster') {
+        const clippedBuf = createCanvas(width, height);
+        const cbCtx = clippedBuf.getContext('2d');
+        if (cbCtx) {
+          renderSingleRasterLayer(
+            cbCtx,
+            { ...layer, opacity: 100, blendMode: 'source-over' },
+            width,
+            height
+          );
+          cbCtx.save();
+          cbCtx.globalCompositeOperation = 'destination-in';
+          cbCtx.drawImage(cachedClipMask, 0, 0);
+          cbCtx.restore();
+
+          ctx.save();
+          ctx.globalAlpha = clamp(layer.opacity, 0, 100) / 100;
+          ctx.globalCompositeOperation = layer.blendMode;
+          ctx.drawImage(clippedBuf, 0, 0);
+          ctx.restore();
+        }
+      } else if (layer.type === 'effect') {
+        renderIndependentEffectLayer(ctx, targetCanvas, layer, width, height, cachedClipMask);
+      }
     }
   }
 }
@@ -1446,14 +1520,102 @@ function renderSingleRasterLayer(
   destCtx.restore();
 }
 
+function applyEffectStackItem(
+  target: HTMLCanvasElement,
+  item: EffectStackItem,
+  width: number,
+  height: number
+): void {
+  const ctx = target.getContext('2d');
+  if (!ctx || !item.enabled) return;
+
+  const snap = cloneCanvas(target);
+  const strength = item.intensity;
+
+  if (item.kind === 'blur') {
+    const px = clamp((strength / 100) * 32, 0, 36);
+    if (px <= 0.1) return;
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `blur(${px.toFixed(1)}px)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'frosted-glass') {
+    const px = 4 + (clamp(strength, 0, 100) / 100) * 22;
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `blur(${px.toFixed(1)}px) saturate(135%) brightness(106%)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+    // Subtle translucent frosted glass veil
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.globalAlpha = 0.08 + (clamp(strength, 0, 100) / 100) * 0.22;
+    ctx.fillStyle = item.color || '#e0f2fe';
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  } else if (item.kind === 'glow') {
+    const blurPx = 8 + (clamp(strength, 0, 100) / 100) * 22;
+    const bloom = createCanvas(width, height);
+    const bCtx = bloom.getContext('2d');
+    if (bCtx) {
+      bCtx.filter = `blur(${blurPx.toFixed(1)}px) brightness(${115 + Math.round(strength * 0.5)}%) saturate(150%)`;
+      bCtx.drawImage(snap, 0, 0);
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = clamp(strength, 0, 100) / 115;
+      ctx.drawImage(bloom, 0, 0);
+      ctx.restore();
+    }
+  } else if (item.kind === 'hue-shift') {
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `hue-rotate(${Math.round(strength)}deg)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'contrast-punch') {
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `contrast(${100 + Math.round(strength * 0.9)}%) saturate(${100 + Math.round(strength * 0.45)}%)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'invert') {
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `invert(${clamp(Math.round(strength), 0, 100)}%)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'grayscale') {
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `grayscale(${clamp(Math.round(strength), 0, 100)}%)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'sepia') {
+    ctx.clearRect(0, 0, width, height);
+    ctx.save();
+    ctx.filter = `sepia(${clamp(Math.round(strength), 0, 100)}%)`;
+    ctx.drawImage(snap, 0, 0);
+    ctx.restore();
+  } else if (item.kind === 'tint') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.globalAlpha = clamp(strength, 0, 100) / 140;
+    ctx.fillStyle = item.color || '#38bdf8';
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+}
+
 function renderIndependentEffectLayer(
   destCtx: CanvasRenderingContext2D,
   compositeSoFar: HTMLCanvasElement,
   layer: EffectLayer,
   width: number,
-  height: number
+  height: number,
+  clipMaskBelow: HTMLCanvasElement | null
 ): void {
-  // 1. Capture everything rendered underneath this Independent Effect Layer and apply its effects
+  // 1. Live non-destructive capture of EVERYTHING rendered underneath this layer (zero stored image copy!)
   const filtered = createCanvas(width, height);
   const fCtx = filtered.getContext('2d');
   if (!fCtx) return;
@@ -1479,17 +1641,37 @@ function renderIndependentEffectLayer(
     fCtx.restore();
   }
 
+  // 1b. Apply multi-effect stack items in sequence on the live backdrop!
+  let hasFrostedGlass = false;
+  if (layer.effectStack && layer.effectStack.length > 0) {
+    for (const item of layer.effectStack) {
+      if (!item.enabled) continue;
+      if (item.kind === 'frosted-glass') hasFrostedGlass = true;
+      applyEffectStackItem(filtered, item, width, height);
+    }
+  }
+
   // 2. Render customizable mask shape (Rectangle, Circle, SVG path, or Custom Cropped Selection)
   const maskCanvas = renderEffectLayerMask(layer, width, height);
 
-  // 3. Clip filtered pixels to mask shape
+  // If this Effect Layer is clipped inside a Mask Layer below (`clipToBelow: true`), intersect both masks!
+  if (clipMaskBelow) {
+    const mCtx = maskCanvas.getContext('2d');
+    if (mCtx) {
+      mCtx.save();
+      mCtx.globalCompositeOperation = 'destination-in';
+      mCtx.drawImage(clipMaskBelow, 0, 0);
+      mCtx.restore();
+    }
+  }
+
+  // 3. Clip filtered pixels strictly inside the mask shape
   fCtx.save();
   fCtx.globalCompositeOperation = 'destination-in';
   fCtx.drawImage(maskCanvas, 0, 0);
   fCtx.restore();
 
   // 4. Composite masked effect result over canvas with blend mode & opacity
-  // When blendMode is normal & opacity is 100%, replace underneath pixels inside mask cleanly
   destCtx.save();
   if (layer.blendMode === 'source-over' && layer.opacity === 100) {
     destCtx.globalCompositeOperation = 'destination-out';
@@ -1501,11 +1683,45 @@ function renderIndependentEffectLayer(
     destCtx.globalCompositeOperation = layer.blendMode;
     destCtx.drawImage(filtered, 0, 0);
   }
+
+  // Optional delicate optical glass edge shimmer for frosted-glass lenses (clipped inside clipMaskBelow if active)
+  if (hasFrostedGlass && !layer.mask.invertMask && layer.mask.shape !== 'custom-selection') {
+    const { mask } = layer;
+    const mx = mask.x + layer.x;
+    const my = mask.y + layer.y;
+    const mw = Math.max(1, mask.width * layer.scaleX);
+    const mh = Math.max(1, mask.height * layer.scaleY);
+    destCtx.globalCompositeOperation = 'source-over';
+    destCtx.globalAlpha = 0.55 * (clamp(layer.opacity, 0, 100) / 100);
+    destCtx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+    destCtx.lineWidth = 1.6;
+    if (mask.shape === 'circle') {
+      destCtx.beginPath();
+      destCtx.ellipse(mx + mw / 2, my + mh / 2, mw / 2 - 1, mh / 2 - 1, 0, 0, Math.PI * 2);
+      destCtx.stroke();
+    } else if (mask.shape === 'rect') {
+      const r = Math.max(0, Math.min(mask.borderRadius ?? 0, mw / 2, mh / 2));
+      destCtx.beginPath();
+      destCtx.roundRect(mx + 0.8, my + 0.8, Math.max(1, mw - 1.6), Math.max(1, mh - 1.6), r);
+      destCtx.stroke();
+    } else if (mask.shape === 'svg') {
+      destCtx.save();
+      destCtx.translate(mx, my);
+      destCtx.scale(mw / 100, mh / 100);
+      destCtx.lineWidth = 1.8 / Math.max(0.4, Math.min(mw, mh) / 100);
+      try {
+        destCtx.stroke(new Path2D(mask.svgPath));
+      } catch {
+        // ignore invalid custom SVG path
+      }
+      destCtx.restore();
+    }
+  }
   destCtx.restore();
 }
 
 function interpolateStopsColor(
-  stops: { color: string; offset: number }[],
+  stops: { color: string; offset: number; spread?: number }[],
   t: number
 ): [number, number, number] {
   const sorted = [...stops].sort((a, b) => a.offset - b.offset);
@@ -1521,16 +1737,56 @@ function interpolateStopsColor(
     if (clamped >= a.offset && clamped <= b.offset) {
       const span = Math.max(0.0001, b.offset - a.offset);
       const localT = (clamped - a.offset) / span;
+      const sa = clamp(a.spread ?? 1, 0.15, 3);
+      const sb = clamp(b.spread ?? 1, 0.15, 3);
+      const weightedT = (sb * localT) / Math.max(0.0001, sa * (1 - localT) + sb * localT);
       const rgbA = hexToRgb(a.color) || [0, 0, 0];
       const rgbB = hexToRgb(b.color) || [255, 255, 255];
       return [
-        Math.round(rgbA[0] + (rgbB[0] - rgbA[0]) * localT),
-        Math.round(rgbA[1] + (rgbB[1] - rgbA[1]) * localT),
-        Math.round(rgbA[2] + (rgbB[2] - rgbA[2]) * localT),
+        Math.round(rgbA[0] + (rgbB[0] - rgbA[0]) * weightedT),
+        Math.round(rgbA[1] + (rgbB[1] - rgbA[1]) * weightedT),
+        Math.round(rgbA[2] + (rgbB[2] - rgbA[2]) * weightedT),
       ];
     }
   }
   return hexToRgb(sorted[0].color) || [56, 189, 248];
+}
+
+function addSpreadColorStops(
+  grad: CanvasGradient,
+  sortedStops: { color: string; offset: number; spread?: number }[]
+): void {
+  if (sortedStops.length === 0) return;
+  const hasCustomSpread = sortedStops.some(
+    (s) => s.spread !== undefined && Math.abs(s.spread - 1) > 0.02
+  );
+  if (!hasCustomSpread || sortedStops.length < 2) {
+    for (const s of sortedStops) grad.addColorStop(clamp(s.offset, 0, 1), s.color);
+    return;
+  }
+
+  for (let i = 0; i < sortedStops.length - 1; i++) {
+    const a = sortedStops[i];
+    const b = sortedStops[i + 1];
+    const t0 = clamp(a.offset, 0, 1);
+    const t1 = clamp(b.offset, 0, 1);
+    const rgbA = hexToRgb(a.color) || [0, 0, 0];
+    const rgbB = hexToRgb(b.color) || [255, 255, 255];
+    const sa = clamp(a.spread ?? 1, 0.15, 3);
+    const sb = clamp(b.spread ?? 1, 0.15, 3);
+    const subSteps = 8;
+    for (let k = 0; k < subSteps; k++) {
+      const u = k / subSteps;
+      const off = clamp(t0 + (t1 - t0) * u, 0, 1);
+      const mix = (sb * u) / Math.max(0.0001, sa * (1 - u) + sb * u);
+      const r = Math.round(rgbA[0] + (rgbB[0] - rgbA[0]) * mix);
+      const g = Math.round(rgbA[1] + (rgbB[1] - rgbA[1]) * mix);
+      const bl = Math.round(rgbA[2] + (rgbB[2] - rgbA[2]) * mix);
+      grad.addColorStop(off, `rgb(${r},${g},${bl})`);
+    }
+  }
+  const last = sortedStops[sortedStops.length - 1];
+  grad.addColorStop(clamp(last.offset, 0, 1), last.color);
 }
 
 /**
@@ -1560,13 +1816,13 @@ export function renderGradientToCanvas(
 
   if (config.mode === 'linear') {
     const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-    for (const s of sortedStops) grad.addColorStop(clamp(s.offset, 0, 1), s.color);
+    addSpreadColorStops(grad, sortedStops);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
   } else if (config.mode === 'radial') {
     const radius = Math.max(12, Math.hypot(ex - sx, ey - sy) * spreadFactor);
     const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, radius);
-    for (const s of sortedStops) grad.addColorStop(clamp(s.offset, 0, 1), s.color);
+    addSpreadColorStops(grad, sortedStops);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
   } else if (config.mode === 'path') {
@@ -1575,13 +1831,13 @@ export function renderGradientToCanvas(
     const angle = Math.atan2(ey - sy, ex - sx);
     if (typeof ctx.createConicGradient === 'function') {
       const grad = ctx.createConicGradient(angle, cx, cy);
-      for (const s of sortedStops) grad.addColorStop(clamp(s.offset, 0, 1), s.color);
+      addSpreadColorStops(grad, sortedStops);
       if (sortedStops.length > 0) grad.addColorStop(1, sortedStops[0].color);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
     } else {
       const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-      for (const s of sortedStops) grad.addColorStop(clamp(s.offset, 0, 1), s.color);
+      addSpreadColorStops(grad, sortedStops);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
     }
@@ -1593,11 +1849,16 @@ export function renderGradientToCanvas(
     if (tCtx) {
       const img = tCtx.createImageData(meshW, meshH);
       const data = img.data;
-      const pts = sortedStops.map((s) => ({
-        x: s.x * meshW,
-        y: s.y * meshH,
-        rgb: hexToRgb(s.color) || [56, 189, 248],
-      }));
+      const pts = sortedStops.map((s) => {
+        const sp = clamp(s.spread ?? 1, 0.15, 3);
+        return {
+          x: s.x * meshW,
+          y: s.y * meshH,
+          invSpread: 1 / sp,
+          gain: Math.pow(sp, 1.35),
+          rgb: hexToRgb(s.color) || [56, 189, 248],
+        };
+      });
       const power = 1.4 + (1 - config.intensity / 100) * 2.2;
 
       for (let py = 0; py < meshH; py++) {
@@ -1607,8 +1868,10 @@ export function renderGradientToCanvas(
           let gAcc = 0;
           let bAcc = 0;
           for (const pt of pts) {
-            const d2 = (px - pt.x) ** 2 + (py - pt.y) ** 2 + 12;
-            const w = 1 / Math.pow(d2, power * 0.5);
+            const dx = (px - pt.x) * pt.invSpread;
+            const dy = (py - pt.y) * pt.invSpread;
+            const d2 = dx * dx + dy * dy + 10;
+            const w = pt.gain / Math.pow(d2, power * 0.5);
             wSum += w;
             rAcc += pt.rgb[0] * w;
             gAcc += pt.rgb[1] * w;
@@ -1627,7 +1890,7 @@ export function renderGradientToCanvas(
     }
   } else if (config.mode === 'point-path') {
     const baseGrad = ctx.createLinearGradient(sx, sy, ex, ey);
-    for (const s of sortedStops) baseGrad.addColorStop(clamp(s.offset, 0, 1), s.color);
+    addSpreadColorStops(baseGrad, sortedStops);
     ctx.save();
     ctx.globalAlpha *= 0.22;
     ctx.fillStyle = baseGrad;
@@ -1655,7 +1918,7 @@ export function renderGradientToCanvas(
     }
   } else if (config.mode === 'point-path-directional') {
     const baseGrad = ctx.createLinearGradient(sx, sy, ex, ey);
-    for (const s of sortedStops) baseGrad.addColorStop(clamp(s.offset, 0, 1), s.color);
+    addSpreadColorStops(baseGrad, sortedStops);
     ctx.save();
     ctx.globalAlpha *= 0.28;
     ctx.fillStyle = baseGrad;
