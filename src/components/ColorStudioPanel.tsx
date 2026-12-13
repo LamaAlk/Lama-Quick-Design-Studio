@@ -959,18 +959,18 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                 onClick={handleAddStop}
                 disabled={gradient.stops.length >= 10}
                 title="إضافة نقطة لون للتدرج"
-                className="w-full px-1.5 py-1 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-[var(--studio-accent)] disabled:opacity-40 whitespace-nowrap"
+                className="w-full px-1 py-1.5 rounded text-[10px] font-bold border text-center bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-[var(--studio-accent)] disabled:opacity-40 whitespace-nowrap"
               >
-                + نقطة
+                + إضافة
               </button>
               <button
                 type="button"
                 onClick={handleRemoveStop}
                 disabled={gradient.stops.length <= 2}
                 title="حذف النقطة المحددة (يبقى نقطتان على الأقل)"
-                className="w-full px-1.5 py-1 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-rose-600 hover:border-rose-500 disabled:opacity-40 whitespace-nowrap"
+                className="w-full px-1 py-1.5 rounded text-[10px] font-bold border text-center bg-[var(--studio-surface)] border-[var(--studio-border)] text-rose-600 hover:border-rose-500 disabled:opacity-40 whitespace-nowrap"
               >
-                − حذف النقطة
+                − حذف
               </button>
             </div>
             </div>
