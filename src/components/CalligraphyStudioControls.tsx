@@ -40,6 +40,8 @@ import {
 } from 'lucide-react';
 
 interface CalligraphyStudioControlsProps {
+  /** تصفير الشكل: بلا لون + كل نقاطه ظاهرة للتحرير */
+  onResetShape?: () => void;
   brush: BrushSettings;
   onChangeBrush: (patch: Partial<BrushSettings>) => void;
   hasCapturedStroke: boolean;
@@ -136,6 +138,7 @@ const CORNER_STYLES: {
 ];
 
 export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps> = ({
+  onResetShape,
   brush,
   onChangeBrush,
   hasCapturedStroke,
@@ -315,6 +318,17 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
       className={`w-full flex flex-col gap-2 text-[10px] ${isSidebar ? 'p-2' : ''}`}
       dir="rtl"
     >
+      {onResetShape && (
+        <button
+          type="button"
+          onClick={onResetShape}
+          title="يجعل الشكل المحدد بلا لون (حدود رفيعة) ويُظهر كل نقاطه للتحرير"
+          className="w-full py-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:border-[var(--studio-accent)] font-bold text-[10.5px] cursor-pointer"
+        >
+          تصفير الشكل
+        </button>
+      )}
+
       {/* Top 5-mode Sub-Tab Bar inside الفيكتور */}
       {(hasVectorPenProps || hasTraceProps || hasRevolve3DProps || hasPatternProps) && (
         <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-[var(--studio-panel)] border border-[var(--studio-border)] select-none">

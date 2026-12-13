@@ -123,6 +123,7 @@ import {
   renderVectorPenToCanvas,
   splitVectorPolygonByLine,
 } from './utils/vectorPenMath';
+import { extractSvgShapesFromText, pathDToBezierSubpaths } from './utils/svgBulkImport';
 import {
   booleanDivideCanvases,
   booleanIntersectCanvas,
@@ -3786,6 +3787,234 @@ export default function App() {
     }
   }, [vectorPenPoints.length, activeLayer]);
 
+  // ===== تحرير نقاط أي شكل (حتى المستورد SVG) + تصفير الشكل + تلوين بلون واحد =====
+  const buildEditableVector = useCallback(
+    (layer: EditorLayer): { points: BezierPoint[]; settings: VectorPenSettings } | null => {
+      if (layer.type !== 'raster') return null;
+      const meta = layer.vectorStrokeMeta;
+      if (!meta) return null;
+      const baseSettings: VectorPenSettings = {
+        ...vectorPen,
+        ...(meta.vectorPenSettings ?? {}),
+        editCornersMode: false,
+        pullMode: false,
+        joinPointsMode: false,
+      };
+      if (meta.bezierPoints && meta.bezierPoints.length >= 2) {
+        return { points: meta.bezierPoints.map((p) => ({ ...p })), settings: baseSettings };
+      }
+      let srcD = meta.svgPathD;
+      if (!srcD && meta.svgMarkup) {
+        try {
+          srcD = extractSvgShapesFromText(meta.svgMarkup, 'svg', false)[0]?.paths[0] ?? '';
+        } catch {
+          srcD = '';
+        }
+      }
+      if (!srcD) return null;
+      let transform: (x: number, y: number) => [number, number];
+      if (meta.shapeMatrix && meta.svgPathD) {
+        const [a, b, c, d, e, f] = meta.shapeMatrix;
+        transform = (x, y) => [a * x + c * y + e, b * x + d * y + f];
+      } else {
+        // مطابقة حدود المسار مع حدود رسم الطبقة
+        const raw = pathDToBezierSubpaths(srcD);
+        let pminX = Infinity, pminY = Infinity, pmaxX = -Infinity, pmaxY = -Infinity;
+        raw.flat().forEach((p) => {
+          pminX = Math.min(pminX, p.x); pmaxX = Math.max(pmaxX, p.x);
+          pminY = Math.min(pminY, p.y); pmaxY = Math.max(pmaxY, p.y);
+        });
+        const cv = layer.canvas;
+        const cctx = cv.getContext('2d');
+        if (!cctx || !isFinite(pminX)) return null;
+        const data = cctx.getImageData(0, 0, cv.width, cv.height).data;
+        let aminX = cv.width, aminY = cv.height, amaxX = -1, amaxY = -1;
+        for (let yy = 0; yy < cv.height; yy++) {
+          for (let xx = 0; xx < cv.width; xx++) {
+            if (data[(yy * cv.width + xx) * 4 + 3] > 8) {
+              if (xx < aminX) aminX = xx;
+              if (xx > amaxX) amaxX = xx;
+              if (yy < aminY) aminY = yy;
+              if (yy > amaxY) amaxY = yy;
+            }
+          }
+        }
+        if (amaxX < 0) return null;
+        const kx = (amaxX - aminX) / Math.max(1e-6, pmaxX - pminX);
+        const ky = (amaxY - aminY) / Math.max(1e-6, pmaxY - pminY);
+        transform = (x, y) => [aminX + (x - pminX) * kx, aminY + (y - pminY) * ky];
+      }
+      const subs = pathDToBezierSubpaths(srcD, transform);
+      if (!subs.length) return null;
+      // أكبر مسار فرعي (الحدود الخارجية للشكل)
+      const area = (pts: BezierPoint[]) => {
+        let mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+        pts.forEach((p) => {
+          mnx = Math.min(mnx, p.x); mxx = Math.max(mxx, p.x);
+          mny = Math.min(mny, p.y); mxy = Math.max(mxy, p.y);
+        });
+        return (mxx - mnx) * (mxy - mny);
+      };
+      const main = subs.reduce((best, cur) => (area(cur) > area(best) ? cur : best), subs[0]);
+      const markup = meta.svgMarkup || '';
+      const filled = !/fill="none"/.test(markup) || /fill="#/.test(markup);
+      const stroked = /stroke="#/.test(markup);
+      return {
+        points: main,
+        settings: {
+          ...baseSettings,
+          closed: true,
+          cornerStyle: 'sharp',
+          cornerRadius: 0,
+          fillEnabled: filled,
+          fillColor: meta.color || baseSettings.fillColor,
+          strokeEnabled: stroked || !filled,
+          strokeColor: meta.color || baseSettings.strokeColor,
+        },
+      };
+    },
+    [vectorPen]
+  );
+
+  const openLayerPointsEditor = useCallback(
+    (layerId: string, settingsPatch?: Partial<VectorPenSettings>) => {
+      const layer = currentPage.layers.find((l) => l.id === layerId);
+      if (!layer || layer.type !== 'raster') return false;
+      const built = buildEditableVector(layer);
+      if (!built) {
+        setToast('هذه الطبقة ليست شكلاً له نقاط قابلة للتحرير');
+        return false;
+      }
+      const settings: VectorPenSettings = { ...built.settings, ...(settingsPatch ?? {}) };
+      const sx = layer.scaleX || 1;
+      const sy = layer.scaleY || 1;
+      const ox = layer.x || 0;
+      const oy = layer.y || 0;
+      const loaded: BezierPoint[] = built.points.map((pt) => ({
+        ...pt,
+        x: ox + pt.x * sx,
+        y: oy + pt.y * sy,
+        inX: ox + pt.inX * sx,
+        inY: oy + pt.inY * sy,
+        outX: ox + pt.outX * sx,
+        outY: oy + pt.outY * sy,
+      }));
+      setJoinPointSelection([]);
+      setVectorPenPoints(loaded);
+      setVectorPen({ ...settings, editCornersMode: true, pullMode: false, joinPointsMode: false });
+      setEditingVectorLayerId(layer.id);
+      setSelectedVectorPointIdx(0);
+      setActiveTool('vector-pen');
+      setHandMode(false);
+      mutateCurrentPage((p) => ({ ...p, activeLayerId: layer.id }));
+      setToast(`تحرير نقاط الشكل (${loaded.length} نقطة) — اسحب أي نقطة، ثم اضغط السهم أو Enter للحفظ`);
+      return true;
+    },
+    [currentPage.layers, buildEditableVector, mutateCurrentPage]
+  );
+
+  // تصفير الشكل: بلا لون (حدود رفيعة فقط) + فتح كل نقاطه للتحرير
+  const handleResetShapeToOutline = useCallback(
+    (layerId?: string) => {
+      const id = layerId ?? currentPage.activeLayerId;
+      if (!id) return;
+      const layer = currentPage.layers.find((l) => l.id === id);
+      if (!layer || layer.type !== 'raster') return;
+      const built = buildEditableVector(layer);
+      if (!built) {
+        setToast('اختر شكلاً (SVG أو فيكتور) أولاً');
+        return;
+      }
+      const settings: VectorPenSettings = {
+        ...built.settings,
+        fillEnabled: false,
+        strokeEnabled: true,
+        strokeWidth: 2,
+        strokeColor: '#64748B',
+        closed: true,
+      };
+      const pathD = buildVectorPenSvgPath(built.points, true, settings.cornerStyle, settings.cornerRadius);
+      const canvas = createCanvas(layer.canvas.width, layer.canvas.height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) renderVectorPenToCanvas(ctx, pathD, settings.strokeColor, settings);
+      pushHistory('Reset Shape');
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === id && l.type === 'raster'
+            ? {
+                ...l,
+                canvas,
+                originalCanvas: cloneCanvas(canvas),
+                vectorStrokeMeta: {
+                  ...(l.vectorStrokeMeta ?? {
+                    kind: 'shape' as const,
+                    points: [],
+                    svgMarkup: '',
+                    color: settings.strokeColor,
+                    brushSnapshot: { ...brush },
+                  }),
+                  svgPathD: pathD,
+                  bezierPoints: built.points.map((pt) => ({ ...pt })),
+                  vectorPenSettings: settings,
+                },
+              }
+            : l
+        ),
+        activeLayerId: id,
+      }));
+      setRevision((r) => r + 1);
+      window.setTimeout(() => openLayerPointsEditor(id, settings), 0);
+    },
+    [currentPage.activeLayerId, currentPage.layers, buildEditableVector, pushHistory, mutateCurrentPage, brush, openLayerPointsEditor]
+  );
+
+  // لون واحد: يلوّن الطبقة كلها بلون واحد (مع الحفاظ على شكلها). hex=null → بلا لون (تصفير)
+  const recolorLayer = useCallback(
+    (layerId: string, hex: string | null) => {
+      if (hex === null) {
+        handleResetShapeToOutline(layerId);
+        return;
+      }
+      const layer = currentPage.layers.find((l) => l.id === layerId);
+      if (!layer || layer.type !== 'raster') return;
+      const canvas = cloneCanvas(layer.canvas);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = hex;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      pushHistory('Single Color');
+      mutateCurrentPage((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === layerId && l.type === 'raster'
+            ? {
+                ...l,
+                canvas,
+                originalCanvas: cloneCanvas(canvas),
+                vectorStrokeMeta: l.vectorStrokeMeta
+                  ? {
+                      ...l.vectorStrokeMeta,
+                      color: hex,
+                      vectorPenSettings: l.vectorStrokeMeta.vectorPenSettings
+                        ? { ...l.vectorStrokeMeta.vectorPenSettings, fillColor: hex, strokeColor: hex }
+                        : undefined,
+                    }
+                  : l.vectorStrokeMeta,
+              }
+            : l
+        ),
+      }));
+      setRevision((r) => r + 1);
+    },
+    [currentPage.layers, handleResetShapeToOutline, pushHistory, mutateCurrentPage]
+  );
+
+  const [shapeColorPopup, setShapeColorPopup] = useState<{ layerId: string; x: number; y: number } | null>(null);
+
   const handleUpdateSelectedVectorCorner = useCallback(
     (patch: { cornerStyle?: VectorPenSettings['cornerStyle']; cornerRadius?: number }) => {
       if (selectedVectorPointIdx === null) return;
@@ -4382,14 +4611,25 @@ export default function App() {
       );
       layer.canvas = canvas;
       layer.originalCanvas = cloneCanvas(canvas);
-      layer.vectorStrokeMeta = {
-        kind: 'shape',
-        points: [],
-        svgPathD: resolvedPaths.join(' '),
-        svgMarkup,
-        color: options.color,
-        brushSnapshot: { ...brush },
-      };
+      {
+        const size = Math.max(32, Math.min(Math.min(currentPage.width, currentPage.height) - 24, options.size));
+        const s = size / 100;
+        const r = (rotationDeg * Math.PI) / 180;
+        const cx = (currentPage.width - size) / 2 + size / 2;
+        const cy = (currentPage.height - size) / 2 + size / 2;
+        const ca = Math.cos(r) * s;
+        const sa = Math.sin(r) * s;
+        layer.vectorStrokeMeta = {
+          kind: 'shape',
+          points: [],
+          svgPathD: resolvedPaths.join(' '),
+          svgMarkup,
+          color: options.color,
+          brushSnapshot: { ...brush },
+          // p → R·s·(p − 50) + c
+          shapeMatrix: [ca, sa, -sa, ca, cx - 50 * ca + 50 * sa, cy - 50 * sa - 50 * ca],
+        };
+      }
 
       mutateCurrentPage((p) => ({
         ...p,
@@ -5499,6 +5739,9 @@ export default function App() {
   };
 
   const sharedColorProps = {
+    onApplySingleColor: () => {
+      if (currentPage.activeLayerId) recolorLayer(currentPage.activeLayerId, activeColorHex);
+    },
     color,
     onChangeColor: setColor,
     brush,
@@ -5550,6 +5793,67 @@ export default function App() {
         isFullscreen ? 'fixed inset-0 z-40 overscroll-none' : 'h-[100dvh] w-screen'
       } pt-[40px] pr-[50px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
     >
+      {shapeColorPopup && (
+        <div className="fixed inset-0 z-[80]" onPointerDown={() => setShapeColorPopup(null)}>
+          <div
+            dir="rtl"
+            data-preserve-size="true"
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: Math.min(shapeColorPopup.x + 8, window.innerWidth - 236),
+              top: Math.min(shapeColorPopup.y + 8, window.innerHeight - 176),
+            }}
+            className="w-[228px] rounded-xl bg-white border border-[#e2e2e2] shadow-2xl p-2.5 flex flex-col gap-2 text-[11px] text-[#1f1f1f]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold">لون الشكل</span>
+              <button type="button" className="px-1.5 rounded hover:bg-black/5" onClick={() => setShapeColorPopup(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                defaultValue={activeColorHex}
+                onChange={(e) => recolorLayer(shapeColorPopup.layerId, e.target.value)}
+                className="w-12 h-9 p-0 border border-[#e2e2e2] rounded cursor-pointer bg-transparent"
+              />
+              <button
+                type="button"
+                onClick={() => recolorLayer(shapeColorPopup.layerId, activeColorHex)}
+                className="flex-1 h-9 rounded border border-[#e2e2e2] flex items-center justify-center gap-1.5 hover:border-[#1f1f1f]"
+              >
+                <span className="w-4 h-4 rounded" style={{ backgroundColor: activeColorHex }} />
+                اللون الحالي
+              </button>
+            </div>
+            <div className="grid grid-cols-8 gap-1">
+              {['#000000', '#ffffff', '#ef4444', '#f97316', '#eab308', '#22c55e', '#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#64748b', '#156082', '#15574f', '#92b144', '#c8a96a', '#7c2d12'].map((hx) => (
+                <button
+                  key={hx}
+                  type="button"
+                  onClick={() => recolorLayer(shapeColorPopup.layerId, hx)}
+                  className="w-full aspect-square rounded border border-black/10"
+                  style={{ backgroundColor: hx }}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const id = shapeColorPopup.layerId;
+                setShapeColorPopup(null);
+                recolorLayer(id, null);
+              }}
+              className="h-8 rounded border border-[#e2e2e2] hover:border-rose-400 text-rose-600 font-bold"
+            >
+              بلا لون (تصفير الشكل)
+            </button>
+          </div>
+        </div>
+      )}
+
       <TopToolbar
         isLeftPanelOpen={leftPanelOpen}
         isRightPanelOpen={rightPanelOpen}
@@ -5822,6 +6126,7 @@ export default function App() {
               <div className="flex-1 flex flex-col min-h-0 overflow-y-auto studio-scrollbar">
                 {leftPanelTab === 'calligraphy' ? (
                   <CalligraphyStudioControls
+                    onResetShape={() => handleResetShapeToOutline()}
                     layout="sidebar"
                     brush={brush}
                     onChangeBrush={handleChangeBrushLive}
@@ -6091,6 +6396,8 @@ export default function App() {
               {workspaceView === 'code' && <WebCodePanel page={currentPage} revision={revision} />}
               <div className={workspaceView === 'design' ? 'flex-1 flex flex-col min-w-0 min-h-0' : 'hidden'}>
               <CanvasWorkspace
+                onRequestEditLayerPoints={(id) => openLayerPointsEditor(id)}
+                onRequestShapeColorPopup={(id, x, y) => setShapeColorPopup({ layerId: id, x, y })}
                 handMode={handMode}
                 page={currentPage}
                 activeLayer={activeLayer}

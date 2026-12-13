@@ -1,4 +1,5 @@
 import type { VectorShapeItem } from './vectorShapesLibrary';
+import type { BezierPoint } from '../types/editor';
 
 /**
  * استيراد أشكال SVG جماعياً: يقرأ ملفاً (SVG أو HTML أو نص يحتوي SVG)
@@ -329,4 +330,78 @@ export function saveImportedShapes(items: VectorShapeItem[]) {
   } catch {
     /* ignore quota */
   }
+}
+
+/**
+ * يحوّل مسار SVG إلى مسارات فرعية من نقاط بيزيه قابلة للتحرير بأداة البنتول.
+ * transform: دالة تحويل الإحداثيات (مثلاً من فضاء الشكل 0..100 إلى إحداثيات الطبقة).
+ */
+export function pathDToBezierSubpaths(
+  d: string,
+  transform: (x: number, y: number) => [number, number] = (x, y) => [x, y]
+): BezierPoint[][] {
+  const segs = normalizePath(d);
+  const out: BezierPoint[][] = [];
+  let cur: BezierPoint[] = [];
+  const mk = (x: number, y: number): BezierPoint => {
+    const [tx, ty] = transform(x, y);
+    return { x: tx, y: ty, inX: tx, inY: ty, outX: tx, outY: ty };
+  };
+  const flush = () => {
+    if (cur.length >= 2) {
+      const a = cur[0];
+      const b = cur[cur.length - 1];
+      // نقطة الإغلاق المكررة تُدمج مع نقطة البداية
+      if (Math.hypot(a.x - b.x, a.y - b.y) < 1e-3) {
+        a.inX = b.inX;
+        a.inY = b.inY;
+        cur.pop();
+      }
+      if (cur.length >= 2) out.push(cur);
+    }
+    cur = [];
+  };
+  let lx = 0;
+  let ly = 0;
+  for (const s of segs) {
+    if (s.c === 'M') {
+      flush();
+      cur.push(mk(s.p[0], s.p[1]));
+      lx = s.p[0];
+      ly = s.p[1];
+    } else if (s.c === 'L') {
+      cur.push(mk(s.p[0], s.p[1]));
+      lx = s.p[0];
+      ly = s.p[1];
+    } else if (s.c === 'C' || s.c === 'Q') {
+      let c1x: number, c1y: number, c2x: number, c2y: number, ex: number, ey: number;
+      if (s.c === 'C') {
+        [c1x, c1y, c2x, c2y, ex, ey] = s.p;
+      } else {
+        const [qx, qy] = s.p;
+        ex = s.p[2];
+        ey = s.p[3];
+        c1x = lx + (2 / 3) * (qx - lx);
+        c1y = ly + (2 / 3) * (qy - ly);
+        c2x = ex + (2 / 3) * (qx - ex);
+        c2y = ey + (2 / 3) * (qy - ey);
+      }
+      if (cur.length === 0) cur.push(mk(lx, ly));
+      const prev = cur[cur.length - 1];
+      const [o1x, o1y] = transform(c1x, c1y);
+      prev.outX = o1x;
+      prev.outY = o1y;
+      const np = mk(ex, ey);
+      const [i2x, i2y] = transform(c2x, c2y);
+      np.inX = i2x;
+      np.inY = i2y;
+      cur.push(np);
+      lx = ex;
+      ly = ey;
+    } else if (s.c === 'Z') {
+      flush();
+    }
+  }
+  flush();
+  return out;
 }

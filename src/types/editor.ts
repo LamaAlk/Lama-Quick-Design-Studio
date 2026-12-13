@@ -179,6 +179,8 @@ export interface VectorStrokeMeta {
   brushSnapshot: BrushSettings;
   bezierPoints?: BezierPoint[];
   vectorPenSettings?: VectorPenSettings;
+  /** مصفوفة تحويل مسار الشكل (فضاء 0..100) إلى إحداثيات الطبقة [a,b,c,d,e,f] */
+  shapeMatrix?: [number, number, number, number, number, number];
 }
 
 export type BlendModeId =

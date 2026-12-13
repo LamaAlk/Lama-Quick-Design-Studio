@@ -47,6 +47,10 @@ import { clamp } from '../utils/color';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 
 interface CanvasWorkspaceProps {
+  /** نقرتان على طرف الشكل: تحرير نقاطه */
+  onRequestEditLayerPoints?: (layerId: string) => void;
+  /** نقرتان داخل الشكل: نافذة اللون */
+  onRequestShapeColorPopup?: (layerId: string, clientX: number, clientY: number) => void;
   /** أداة اليد: سحب بإصبع واحد/الفأرة يحرّك مساحة العمل */
   handMode?: boolean;
   page: EditorPage;
@@ -142,6 +146,8 @@ interface BoxBounds {
 }
 
 export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
+  onRequestEditLayerPoints,
+  onRequestShapeColorPopup,
   handMode = false,
   page,
   activeLayer,
@@ -515,6 +521,47 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
   const handPanRef = useRef<{ id: number; x: number; y: number } | null>(null);
 
+  // ===== تحديد الشكل بالنقر عليه + نقرتان (طرف = تحرير النقاط، داخل = اللون) =====
+  const lastTapRef = useRef<{ t: number; x: number; y: number } | null>(null);
+  const layerAlphaAt = (l: EditorLayer, px: number, py: number): number => {
+    if (l.type !== 'raster') return 0;
+    const lx = Math.floor((px - (l.x || 0)) / (l.scaleX || 1));
+    const ly = Math.floor((py - (l.y || 0)) / (l.scaleY || 1));
+    if (lx < 0 || ly < 0 || lx >= l.canvas.width || ly >= l.canvas.height) return 0;
+    const c = l.canvas.getContext('2d');
+    if (!c) return 0;
+    try {
+      return c.getImageData(lx, ly, 1, 1).data[3];
+    } catch {
+      return 0;
+    }
+  };
+  const hitTestLayer = (px: number, py: number, unit: number) => {
+    for (const l of page.layers) {
+      if (!l.visible || l.type !== 'raster') continue;
+      if (layerAlphaAt(l, px, py) > 8) {
+        // طرف أم داخل؟ نفحص حلقة حول النقطة
+        const r = 7 * unit;
+        let edge = false;
+        for (let k = 0; k < 12 && !edge; k++) {
+          const a = (k / 12) * Math.PI * 2;
+          if (layerAlphaAt(l, px + Math.cos(a) * r, py + Math.sin(a) * r) <= 8) edge = true;
+        }
+        return { layer: l, edge };
+      }
+    }
+    // قرب الحدود الرفيعة (أشكال بلا لون): ابحث في دائرة صغيرة
+    for (const l of page.layers) {
+      if (!l.visible || l.type !== 'raster') continue;
+      const r = 8 * unit;
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        if (layerAlphaAt(l, px + Math.cos(a) * r, py + Math.sin(a) * r) > 8) return { layer: l, edge: true };
+      }
+    }
+    return null;
+  };
+
   const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     const targetEl = e.target as HTMLElement | null;
     const padAttr = targetEl?.closest?.('[data-pinky-pad]')?.getAttribute('data-pinky-pad');
@@ -836,6 +883,49 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         if (alpha < 10) {
           activePointerIdRef.current = null;
           onClearSelection();
+          return;
+        }
+      }
+
+      {
+        const rect = compositeRef.current?.getBoundingClientRect();
+        const unit = rect && rect.width ? page.width / rect.width : 1;
+        const hit = !ctrl ? hitTestLayer(x, y, unit) : null;
+        const now = Date.now();
+        const last = lastTapRef.current;
+        const isDouble =
+          !!last && now - last.t < 380 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
+        lastTapRef.current = isDouble ? null : { t: now, x: e.clientX, y: e.clientY };
+        if (isDouble && hit) {
+          activePointerIdRef.current = null;
+          onSelectLayer(hit.layer.id);
+          if (hit.edge) onRequestEditLayerPoints?.(hit.layer.id);
+          else onRequestShapeColorPopup?.(hit.layer.id, e.clientX, e.clientY);
+          return;
+        }
+        if (hit && hit.layer.id !== activeLayer?.id) {
+          onSelectLayer(hit.layer.id);
+          if (hit.layer.locked) {
+            activePointerIdRef.current = null;
+            return;
+          }
+          interactionRef.current = {
+            active: true,
+            kind: 'move-layer',
+            startX: x,
+            startY: y,
+            lastX: x,
+            lastY: y,
+            strokeDistance: 0,
+            origLayerX: hit.layer.x,
+            origLayerY: hit.layer.y,
+            origScaleX: hit.layer.scaleX,
+            origScaleY: hit.layer.scaleY,
+            origMaskW: 0,
+            origMaskH: 0,
+            axisLock: 'none',
+            effectiveMode: mode,
+          };
           return;
         }
       }
@@ -2726,17 +2816,6 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
-          onDoubleClick={() => {
-            if (
-              activeTool === 'move' &&
-              activeLayer &&
-              activeLayer.type === 'raster' &&
-              activeLayer.vectorStrokeMeta?.bezierPoints &&
-              activeLayer.vectorStrokeMeta.bezierPoints.length >= 2
-            ) {
-              onRequestEditActiveVectorLayer?.();
-            }
-          }}
           onPointerLeave={() => {
             setCursorPos(null);
             setEyedropperPreviewHex(null);

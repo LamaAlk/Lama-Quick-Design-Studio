@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 
 interface ColorStudioPanelProps {
+  /** لون واحد: تلوين الطبقة المحددة كلها باللون الحالي */
+  onApplySingleColor?: () => void;
   color: ColorHSL;
   onChangeColor: (next: ColorHSL) => void;
   brush: BrushSettings;
@@ -128,6 +130,7 @@ const GRADIENT_MODES: {
 ];
 
 export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
+  onApplySingleColor,
   color,
   onChangeColor,
   brush,
@@ -595,6 +598,19 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                   'linear-gradient(to top right, transparent calc(50% - 1px), #ef4444 calc(50% - 1px), #ef4444 calc(50% + 1px), transparent calc(50% + 1px))',
               }}
             />
+            {/* لون واحد: يلوّن الشكل المحدد كله باللون الحالي */}
+            {onApplySingleColor && (
+              <button
+                type="button"
+                onClick={onApplySingleColor}
+                title="لون واحد — يلوّن الشكل المحدد كله باللون الحالي"
+                aria-label="لون واحد"
+                className="relative w-[20px] h-[20px] p-0 m-0 block shrink-0 rounded-none border-0 cursor-pointer flex items-center justify-center"
+                style={{ backgroundColor: currentHex }}
+              >
+                <span className="text-[9px] font-black leading-none text-white mix-blend-difference">1</span>
+              </button>
+            )}
             {activeSwatches.slice(0, 20).map((hex, i) => {
               const isSelected = hex.toLowerCase() === currentHex.toLowerCase();
               return (
