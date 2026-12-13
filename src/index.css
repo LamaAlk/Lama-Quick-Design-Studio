@@ -161,6 +161,14 @@
   line-height: var(--ui-line-h, 12px) !important;
 }
 
+/* منع تكبير الصفحة بالنقر المزدوج وسحب الارتداد في آيباد */
+html, body {
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 /* الشريط الأيسر: الخط أكبر بدرجة واحدة */
 #root .left-panel-plus1 :where(div, span, p, label, a, li, button, input, select, textarea, option):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
   font-size: calc(var(--ui-text-px, 10px) * var(--ui-font-scale, 1) + 1px);

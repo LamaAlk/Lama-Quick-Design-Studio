@@ -413,6 +413,35 @@ export default function App() {
     };
   }, []);
 
+  // منع تكبير/تصغير صفحة المتصفح نفسها دائماً (قرص آيباد، النقر المزدوج، Ctrl+عجلة، Ctrl +/-)
+  // تكبير مساحة الرسم يبقى يعمل لأنه داخل التطبيق
+  useEffect(() => {
+    const stop = (e: Event) => e.preventDefault();
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 1) e.preventDefault();
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ['+', '=', '-', '_', '0'].includes(e.key)) e.preventDefault();
+    };
+    document.addEventListener('gesturestart', stop, { passive: false });
+    document.addEventListener('gesturechange', stop, { passive: false });
+    document.addEventListener('gestureend', stop, { passive: false });
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('gesturestart', stop);
+      document.removeEventListener('gesturechange', stop);
+      document.removeEventListener('gestureend', stop);
+      document.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
   // Lock viewport against accidental Safari pinch-zoom & screen sleep while in Fullscreen Lock mode
   useEffect(() => {
     if (!isFullscreen) {
