@@ -37,6 +37,7 @@ import {
   CornerDownRight,
   Droplets,
   Eye,
+  Hand,
   EyeOff,
   Layers,
   Lock,
@@ -151,6 +152,9 @@ interface RightLayersSidebarProps {
   panelWidth?: number;
   compact?: boolean;
   onlyKeycaps?: boolean;
+  handMode?: boolean;
+  onSelectArrowTool?: () => void;
+  onToggleHandMode?: () => void;
 }
 
 export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
@@ -203,6 +207,9 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   panelWidth = 310,
   compact = false,
   onlyKeycaps = false,
+  handMode = false,
+  onSelectArrowTool,
+  onToggleHandMode,
 }) => {
   const [drawerTab, setDrawerTabState] = useState<'layers' | 'effects' | '3d' | 'code'>(initialTab);
   const setDrawerTab = (next: 'layers' | 'effects' | '3d' | 'code') => {
@@ -702,7 +709,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   return (
     <aside
       style={!compact ? { width: `${panelWidth}px` } : undefined}
-      className={`right-dark-panel ${
+      className={`right-light-panel ${
         compact ? 'w-full h-full' : 'shrink-0 border-l border-[var(--studio-border)]'
       } bg-[var(--studio-panel)] text-[var(--studio-text)] flex flex-col justify-between overflow-hidden select-none`}
     >
@@ -716,8 +723,8 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
               title="Layers Stack"
               className={`w-8 py-2.5 rounded flex flex-col items-center gap-1 transition-colors ${
                 drawerTab === 'layers'
-                  ? 'bg-white/20 text-white'
-                  : 'text-[var(--studio-strip-text)]/70 hover:bg-white/10 hover:text-white'
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
               }`}
             >
               <Layers className="w-4 h-4" />
@@ -730,8 +737,8 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
               title="Element & Independent Effect Layers"
               className={`w-8 py-2 rounded flex flex-col items-center gap-0.5 transition-colors ${
                 drawerTab === 'effects'
-                  ? 'bg-white/20 text-white'
-                  : 'text-[var(--studio-strip-text)]/70 hover:bg-white/10 hover:text-white'
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
               }`}
             >
               <SlidersHorizontal className="w-4 h-4" />
@@ -744,8 +751,8 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
               title="إدارة الزوايا ثلاثية الأبعاد (3D Angles)"
               className={`w-8 py-2 rounded flex flex-col items-center gap-0.5 transition-colors ${
                 drawerTab === '3d'
-                  ? 'bg-white/20 text-white'
-                  : 'text-[var(--studio-strip-text)]/70 hover:bg-white/10 hover:text-white'
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
               }`}
             >
               <Box className="w-4 h-4" />
@@ -758,24 +765,52 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
               title="الأنماط الكودية للأشكال و SVG (Code Styles)"
               className={`w-8 py-2 rounded flex flex-col items-center gap-0.5 transition-colors ${
                 drawerTab === 'code'
-                  ? 'bg-white/20 text-white'
-                  : 'text-[var(--studio-strip-text)]/70 hover:bg-white/10 hover:text-white'
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
               }`}
             >
               <Code2 className="w-4 h-4" />
               <span className="text-[9px] font-semibold">Code</span>
             </button>
 
+            {/* أداة السهم (تحديد/تحريك) */}
+            <button
+              type="button"
+              onClick={() => onSelectArrowTool?.()}
+              title="السهم — تحديد وتحريك"
+              className={`w-8 py-2 rounded flex items-center justify-center transition-colors ${
+                activeTool === 'move' && !handMode
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
+              }`}
+            >
+              <MousePointer2 className="w-4 h-4" />
+            </button>
+
+            {/* أداة اليد (تحريك مساحة العمل) */}
+            <button
+              type="button"
+              onClick={() => onToggleHandMode?.()}
+              title="اليد — اسحب لتحريك مساحة العمل (وبإصبعين في أي وقت)"
+              className={`w-8 py-2 rounded flex items-center justify-center transition-colors ${
+                handMode
+                  ? 'bg-black/10 text-[var(--studio-strip-text)]'
+                  : 'text-[var(--studio-strip-text)]/60 hover:bg-black/5 hover:text-[var(--studio-strip-text)]'
+              }`}
+            >
+              <Hand className="w-4 h-4" />
+            </button>
+
             <div className="mt-auto flex flex-col items-center gap-2 pb-1">
               {onChangeZoom && (
-                <div className="flex flex-col items-center gap-0.5 bg-[#2a2c32] border border-[#3d414a] text-[#f3f4f6] rounded-md py-1 px-0.5 shadow-sm mb-1">
+                <div className="flex flex-col items-center gap-0.5 bg-white border border-[var(--studio-border)] text-[var(--studio-text)] rounded-md py-1 px-0.5 shadow-sm mb-1">
                   <button
                     type="button"
                     onClick={() =>
                       onChangeZoom(Math.min(2.5, +(zoom + 0.15).toFixed(2)))
                     }
                     title="Zoom In"
-                    className="p-0.5 rounded hover:bg-white/15"
+                    className="p-0.5 rounded hover:bg-black/5"
                   >
                     <ZoomIn className="w-3 h-3" />
                   </button>
@@ -783,7 +818,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                     type="button"
                     onClick={() => onChangeZoom(1)}
                     title="Reset Zoom to 100%"
-                    className="font-mono text-[8.5px] font-bold tabular-nums leading-none py-0.5 text-white"
+                    className="font-mono text-[8.5px] font-bold tabular-nums leading-none py-0.5 text-[var(--studio-text)]"
                   >
                     {Math.round(zoom * 100)}%
                   </button>
@@ -793,7 +828,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                       onChangeZoom(Math.max(0.25, +(zoom - 0.15).toFixed(2)))
                     }
                     title="Zoom Out"
-                    className="p-0.5 rounded hover:bg-white/15"
+                    className="p-0.5 rounded hover:bg-black/5"
                   >
                     <ZoomOut className="w-3 h-3" />
                   </button>
@@ -803,7 +838,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                 type="button"
                 onClick={onAddRasterLayer}
                 title="Add New Raster Layer"
-                className="w-7 h-7 rounded bg-white/15 hover:bg-white/25 text-[var(--studio-strip-text)] flex items-center justify-center transition-colors"
+                className="w-7 h-7 rounded bg-black/5 hover:bg-black/10 text-[var(--studio-strip-text)] flex items-center justify-center transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
@@ -814,7 +849,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                   setDrawerTab('effects');
                 }}
                 title="Add Independent Effect Layer"
-                className="w-7 h-7 rounded bg-white/15 hover:bg-white/25 text-[var(--studio-strip-text)] flex items-center justify-center transition-colors"
+                className="w-7 h-7 rounded bg-black/5 hover:bg-black/10 text-[var(--studio-strip-text)] flex items-center justify-center transition-colors"
               >
                 <Sparkles className="w-3.5 h-3.5" />
               </button>
@@ -1388,7 +1423,6 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
         </div>
       </div>
 
-      {!compact && keycapSection}
     </aside>
   );
 };
@@ -1503,7 +1537,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
         }}
         title="حذف الطبقة"
         aria-label="Delete Layer"
-        className="absolute top-0.5 left-0.5 z-20 w-[14px] h-[14px] p-0 m-0 rounded-full bg-white/85 hover:bg-white text-black shadow-xs flex items-center justify-center cursor-pointer transition-opacity opacity-90 hover:opacity-100"
+        className="absolute top-0.5 left-0.5 z-20 w-[14px] h-[14px] p-0 m-0 rounded-full bg-black/10 hover:bg-black/20 text-black shadow-xs flex items-center justify-center cursor-pointer transition-opacity opacity-90 hover:opacity-100"
       >
         <X className="w-2.5 h-2.5 text-black" strokeWidth={2.75} />
       </button>
@@ -1560,7 +1594,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
               }}
               disabled={isFirst}
               title="Move Layer Up"
-              className="p-0.5 rounded hover:bg-white/10 text-[var(--studio-text-muted)] disabled:opacity-25"
+              className="p-0.5 rounded hover:bg-black/5 text-[var(--studio-text-muted)] disabled:opacity-25"
             >
               <ChevronUp className="w-3 h-3" />
             </button>
@@ -1572,7 +1606,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
               }}
               disabled={isLast}
               title="Move Layer Down"
-              className="p-0.5 rounded hover:bg-white/10 text-[var(--studio-text-muted)] disabled:opacity-25"
+              className="p-0.5 rounded hover:bg-black/5 text-[var(--studio-text-muted)] disabled:opacity-25"
             >
               <ChevronDown className="w-3 h-3" />
             </button>
@@ -1587,7 +1621,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
               className={`p-0.5 rounded transition-colors disabled:opacity-25 ${
                 layer.clipToBelow
                   ? 'bg-purple-500/30 text-purple-200'
-                  : 'hover:bg-white/10 text-[var(--studio-text-muted)]'
+                  : 'hover:bg-black/5 text-[var(--studio-text-muted)]'
               }`}
             >
               <CornerDownRight className="w-3 h-3" />
@@ -1599,7 +1633,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
                 onOpenEffects();
               }}
               title="Edit Effects"
-              className="p-0.5 rounded hover:bg-white/10 text-[var(--studio-accent-text)]"
+              className="p-0.5 rounded hover:bg-black/5 text-[var(--studio-accent-text)]"
             >
               <SlidersHorizontal className="w-3 h-3" />
             </button>
@@ -1610,7 +1644,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
                 onDuplicate();
               }}
               title="Duplicate Layer"
-              className="p-0.5 rounded hover:bg-white/10 text-[var(--studio-text-muted)]"
+              className="p-0.5 rounded hover:bg-black/5 text-[var(--studio-text-muted)]"
             >
               <Copy className="w-3 h-3" />
             </button>
@@ -1627,7 +1661,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
             title={layer.visible ? 'Hide Layer' : 'Show Layer'}
             className={`p-0.5 rounded transition-colors ${
               layer.visible
-                ? 'text-[var(--studio-text)] hover:bg-white/10'
+                ? 'text-[var(--studio-text)] hover:bg-black/5'
                 : 'text-[var(--studio-text-muted)] opacity-50'
             }`}
           >
@@ -1643,7 +1677,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
             className={`p-0.5 rounded transition-colors ${
               layer.locked
                 ? 'text-amber-500'
-                : 'text-[var(--studio-text-muted)] hover:bg-white/10'
+                : 'text-[var(--studio-text-muted)] hover:bg-black/5'
             }`}
           >
             {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}

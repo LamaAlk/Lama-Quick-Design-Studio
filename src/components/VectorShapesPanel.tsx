@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   buildShapeSvgMarkup,
   resolveShapePaths,
@@ -7,7 +7,13 @@ import {
   VectorShapeCategory,
   VectorShapeItem,
 } from '../utils/vectorShapesLibrary';
-import { Check, Copy, Layers, RotateCw, Search, Shapes, Sparkles } from 'lucide-react';
+import { Check, Copy, FileUp, Layers, RotateCw, Search, Shapes, Sparkles, Trash2 } from 'lucide-react';
+import { USER_MAP_SHAPES } from '../utils/userMapShapes';
+import {
+  extractSvgShapesFromText,
+  loadImportedShapes,
+  saveImportedShapes,
+} from '../utils/svgBulkImport';
 
 interface VectorShapesPanelProps {
   activeColorHex: string;
@@ -39,10 +45,43 @@ export const VectorShapesPanel: React.FC<VectorShapesPanelProps> = ({
   const [rotationDeg, setRotationDeg] = useState<number>(0);
   const [cornerRoundness, setCornerRoundness] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [imported, setImported] = useState<VectorShapeItem[]>(() => loadImportedShapes());
+  const [splitElements, setSplitElements] = useState<boolean>(false);
+  const [importNote, setImportNote] = useState<string>('');
+  const bulkInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleBulkFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const found: VectorShapeItem[] = [];
+    for (const file of Array.from(files)) {
+      try {
+        const text = await file.text();
+        found.push(...extractSvgShapesFromText(text, file.name, splitElements));
+      } catch {
+        /* skip unreadable */
+      }
+    }
+    const next = [...imported, ...found];
+    setImported(next);
+    saveImportedShapes(next);
+    setImportNote(found.length ? `أُضيف ${found.length} شكل` : 'لا توجد أشكال SVG في الملف');
+    if (found.length) setCategory('imported');
+    window.setTimeout(() => setImportNote(''), 2600);
+  };
+
+  const handleClearImported = () => {
+    setImported([]);
+    saveImportedShapes([]);
+  };
+
+  const allShapes = useMemo(
+    () => [...VECTOR_SHAPES_LIBRARY, ...USER_MAP_SHAPES, ...imported],
+    [imported]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return VECTOR_SHAPES_LIBRARY.filter((item) => {
+    return allShapes.filter((item) => {
       if (category !== 'all' && item.category !== category) return false;
       if (!q) return true;
       return (
@@ -51,7 +90,7 @@ export const VectorShapesPanel: React.FC<VectorShapesPanelProps> = ({
         item.id.toLowerCase().includes(q)
       );
     });
-  }, [category, query]);
+  }, [allShapes, category, query]);
 
   const handleCopySvg = (item: VectorShapeItem, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -103,6 +142,55 @@ export const VectorShapesPanel: React.FC<VectorShapesPanelProps> = ({
           <span>نافذة بلر (FX)</span>
         </button>
       </div>
+
+      {/* Bulk SVG Import (all shapes from a file at once) */}
+      <div className="flex items-center gap-1">
+        <input
+          ref={bulkInputRef}
+          type="file"
+          multiple
+          accept=".svg,image/svg+xml,.html,.htm,.xml,.txt"
+          className="hidden"
+          onChange={(e) => {
+            void handleBulkFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => bulkInputRef.current?.click()}
+          title="يقرأ الملف ويستخرج كل أشكال SVG الموجودة فيه دفعة واحدة"
+          className="flex-1 py-1 px-1.5 rounded-md text-[10px] font-bold flex items-center justify-center gap-1 border border-[var(--studio-border)] bg-[var(--studio-surface)] hover:border-[var(--studio-accent)] cursor-pointer whitespace-nowrap"
+        >
+          <FileUp className="w-3 h-3 shrink-0" />
+          <span>استيراد أشكال جماعي</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSplitElements((v) => !v)}
+          title={splitElements ? 'كل عنصر داخل الملف شكل مستقل' : 'كل ملف/SVG شكل واحد'}
+          className={`py-1 px-1.5 rounded-md text-[9.5px] font-semibold border cursor-pointer whitespace-nowrap ${
+            splitElements
+              ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
+              : 'bg-[var(--studio-surface)] text-[var(--studio-text-muted)] border-[var(--studio-border)]'
+          }`}
+        >
+          {splitElements ? 'كل عنصر' : 'كل ملف'}
+        </button>
+        {imported.length > 0 && (
+          <button
+            type="button"
+            onClick={handleClearImported}
+            title="حذف كل الأشكال المستوردة"
+            className="p-1 rounded-md border border-[var(--studio-border)] text-[var(--studio-text-muted)] hover:text-rose-500 cursor-pointer"
+          >
+            <Trash2 className="w-3 h-3" />
+          </button>
+        )}
+      </div>
+      {importNote && (
+        <div className="text-[9.5px] text-[var(--studio-text-muted)] -mt-1">{importNote}</div>
+      )}
 
       {/* Search Bar */}
       <div className="relative">
@@ -279,7 +367,7 @@ export const VectorShapesPanel: React.FC<VectorShapesPanelProps> = ({
                   });
                 }
               }}
-              title={`${item.arName} (${item.enName}) — اضغط للإدراج`}
+              title={item.arName ? `${item.arName} (${item.enName}) — اضغط للإدراج` : 'اضغط للإدراج'}
               className="group relative rounded-lg bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border border-[var(--studio-border)] hover:border-[var(--studio-accent)] p-1.5 flex flex-col items-center justify-center gap-1 cursor-pointer transition-all"
             >
               <svg viewBox="0 0 100 100" className="w-8 h-8 overflow-visible text-[var(--studio-text)]">
@@ -323,9 +411,11 @@ export const VectorShapesPanel: React.FC<VectorShapesPanelProps> = ({
                   )}
                 </g>
               </svg>
-              <span className="text-[8.5px] text-center leading-tight text-[var(--studio-text-muted)] group-hover:text-[var(--studio-text)] line-clamp-1 w-full">
-                {item.arName}
-              </span>
+              {item.category !== 'maps' && item.category !== 'imported' && item.arName && (
+                <span className="text-[8.5px] text-center leading-tight text-[var(--studio-text-muted)] group-hover:text-[var(--studio-text)] line-clamp-1 w-full">
+                  {item.arName}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={(e) => handleCopySvg(item, e)}

@@ -94,6 +94,29 @@
   color-scheme: dark;
 }
 
+/* =========================================================
+   White Right Layers Sidebar (Layers / FX / 3D / Code)
+   ========================================================= */
+.right-light-panel {
+  --studio-panel: #ffffff;
+  --studio-panel-alt: #ffffff;
+  --studio-surface: #ffffff;
+  --studio-surface-hover: #f3f3f3;
+  --studio-input: #ffffff;
+  --studio-border: #e2e2e2;
+  --studio-border-subtle: #eeeeee;
+  --studio-text: #1f1f1f;
+  --studio-text-muted: #6b6b6b;
+  --studio-accent: #1f1f1f;
+  --studio-accent-hover: #333333;
+  --studio-accent-soft: #efefef;
+  --studio-accent-text: #1f1f1f;
+  --studio-strip-bg: #ffffff;
+  --studio-strip-border: #e2e2e2;
+  --studio-strip-text: #1f1f1f;
+  color-scheme: light;
+}
+
 .right-dark-panel input[type="range"].studio-slider::-webkit-slider-runnable-track {
   background: #3d414a;
 }

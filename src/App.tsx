@@ -200,6 +200,7 @@ export default function App() {
 
   // User-Resizable Panel Dimensions ("حرية تمديد الأشرطة" + Split-Screen Web Browser!)
   const [leftPanelWidth, setLeftPanelWidth] = useState<number>(284);
+  const [handMode, setHandMode] = useState<boolean>(false);
   const [leftPanelTab, setLeftPanelTab] = useState<'color' | 'calligraphy' | 'shapes'>('color');
   const [rightPanelWidth, setRightPanelWidth] = useState<number>(310);
   const [bottomPanelHeight, setBottomPanelHeight] = useState<number | null>(null);
@@ -348,12 +349,12 @@ export default function App() {
     e.preventDefault();
     if (drag.edge === 'left') {
       const next = Math.round(
-        Math.max(185, Math.min(420, drag.startSize + (e.clientX - drag.startX)))
+        Math.max(150, Math.min(Math.round(window.innerWidth * 0.6), drag.startSize + (e.clientX - drag.startX)))
       );
       setLeftPanelWidth(next);
     } else if (drag.edge === 'right') {
       const next = Math.round(
-        Math.max(245, Math.min(520, drag.startSize - (e.clientX - drag.startX)))
+        Math.max(200, Math.min(Math.round(window.innerWidth * 0.6), drag.startSize - (e.clientX - drag.startX)))
       );
       setRightPanelWidth(next);
     } else if (drag.edge === 'split-browser') {
@@ -376,7 +377,7 @@ export default function App() {
       setLeather3DWidth(next);
     } else if (drag.edge === 'bottom') {
       const next = Math.round(
-        Math.max(74, Math.min(240, drag.startSize - (e.clientY - drag.startY)))
+        Math.max(48, Math.min(Math.round(window.innerHeight * 0.7), drag.startSize - (e.clientY - drag.startY)))
       );
       setBottomPanelHeight(next);
     }
@@ -5344,6 +5345,12 @@ export default function App() {
   };
 
   const sharedRightProps = {
+    handMode,
+    onSelectArrowTool: () => {
+      setActiveTool('move');
+      setHandMode(false);
+    },
+    onToggleHandMode: () => setHandMode((v) => !v),
     layers: currentPage.layers,
     activeLayerId: currentPage.activeLayerId,
     revision,
@@ -5469,6 +5476,7 @@ export default function App() {
 
   const handleSelectTool = (t: ToolId) => {
     setActiveTool(t);
+    setHandMode(false);
     if (t !== 'pen-bezier') setBezierPoints([]);
     if (t !== 'select-polygon') setPolygonSelectPoints([]);
     if (t !== 'slice-polygon') setPolygonSlicePoints([]);
@@ -5479,7 +5487,7 @@ export default function App() {
     <div
       className={`${
         isFullscreen ? 'fixed inset-0 z-40 overscroll-none' : 'h-[100dvh] w-screen'
-      } flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
+      } pl-[156px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
     >
       <TopToolbar
         theme={theme}
@@ -5994,6 +6002,7 @@ export default function App() {
             {/* Center Viewport + Horizontal Pages Filmstrip */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
               <CanvasWorkspace
+                handMode={handMode}
                 page={currentPage}
                 activeLayer={activeLayer}
                 revision={revision}

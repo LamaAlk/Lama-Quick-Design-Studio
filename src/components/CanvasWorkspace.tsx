@@ -47,6 +47,8 @@ import { clamp } from '../utils/color';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 
 interface CanvasWorkspaceProps {
+  /** أداة اليد: سحب بإصبع واحد/الفأرة يحرّك مساحة العمل */
+  handMode?: boolean;
   page: EditorPage;
   activeLayer: EditorLayer | null;
   revision: number;
@@ -140,6 +142,7 @@ interface BoxBounds {
 }
 
 export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
+  handMode = false,
   page,
   activeLayer,
   revision,
@@ -488,11 +491,27 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     }
   };
 
+  const handPanRef = useRef<{ id: number; x: number; y: number } | null>(null);
+
   const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     const targetEl = e.target as HTMLElement | null;
     const padAttr = targetEl?.closest?.('[data-pinky-pad]')?.getAttribute('data-pinky-pad');
     const padSide: 'left' | 'right' | null =
       padAttr === 'left' || padAttr === 'right' ? padAttr : null;
+
+    // أداة اليد: إصبع واحد أو الفأرة يسحب مساحة العمل
+    if (handMode && !padSide) {
+      if (!handPanRef.current) {
+        handPanRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        try {
+          stageRef.current?.setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      e.stopPropagation();
+      return;
+    }
 
     if (e.pointerType !== 'touch' && !padSide) return;
 
@@ -530,6 +549,13 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       pinkyAnchorIdRef.current !== null &&
       pinkyTouchesRef.current.has(pinkyAnchorIdRef.current);
 
+    if (!hasAnchoredPinky && all.length === 2) {
+      // إصبعان: تحريك مساحة العمل + تكبير بالقرص
+      cancelActiveDrawingForNav();
+      e.stopPropagation();
+      return;
+    }
+
     if (all.length >= 3 || (hasAnchoredPinky && all.length >= 2)) {
       cancelActiveDrawingForNav();
       let anchor = hasAnchoredPinky
@@ -551,6 +577,20 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   };
 
   const handleStagePointerMoveCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    const hp = handPanRef.current;
+    if (hp && hp.id === e.pointerId) {
+      const dx = e.clientX - hp.x;
+      const dy = e.clientY - hp.y;
+      hp.x = e.clientX;
+      hp.y = e.clientY;
+      setPanOffset((prev) => ({
+        x: clamp(prev.x + dx, -2400, 2400),
+        y: clamp(prev.y + dy, -2400, 2400),
+      }));
+      e.stopPropagation();
+      return;
+    }
+    if (handMode) return;
     const tracked = pinkyTouchesRef.current.get(e.pointerId);
     if (!tracked) return;
 
@@ -565,6 +605,32 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const hasAnchoredPinky =
       pinkyAnchorIdRef.current !== null &&
       pinkyTouchesRef.current.has(pinkyAnchorIdRef.current);
+
+    if (!hasAnchoredPinky && all.length === 2) {
+      const [a, b] = all;
+      const dx = (a.x - a.prevX + (b.x - b.prevX)) / 2;
+      const dy = (a.y - a.prevY + (b.y - b.prevY)) / 2;
+      if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+        setPanOffset((prev) => ({
+          x: clamp(prev.x + dx, -2400, 2400),
+          y: clamp(prev.y + dy, -2400, 2400),
+        }));
+      }
+      const prevDist = Math.hypot(a.prevX - b.prevX, a.prevY - b.prevY);
+      const currDist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (prevDist > 12 && currDist > 12) {
+        const ratio = currDist / prevDist;
+        if (Math.abs(ratio - 1) > 0.002) {
+          setZoom((z) => clamp(+(z * ratio).toFixed(3), 0.25, 3.5));
+        }
+      }
+      a.prevX = a.x;
+      a.prevY = a.y;
+      b.prevX = b.x;
+      b.prevY = b.y;
+      e.stopPropagation();
+      return;
+    }
 
     const isNavActive = all.length >= 3 || (hasAnchoredPinky && all.length >= 2);
     if (!isNavActive) return;
@@ -624,6 +690,11 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   };
 
   const handleStagePointerUpCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (handPanRef.current && handPanRef.current.id === e.pointerId) {
+      handPanRef.current = null;
+      e.stopPropagation();
+      return;
+    }
     if (!pinkyTouchesRef.current.has(e.pointerId)) return;
     pinkyTouchesRef.current.delete(e.pointerId);
 
@@ -2454,8 +2525,9 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     return pt ? { x: pt.x, y: pt.y } : null;
   };
 
-  const cursorClass =
-    activeTool === 'move'
+  const cursorClass = handMode
+    ? 'cursor-grab active:cursor-grabbing'
+    : activeTool === 'move'
       ? 'cursor-move'
       : activeTool === 'brush' ||
         activeTool === 'eraser' ||

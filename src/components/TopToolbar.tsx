@@ -216,14 +216,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const isAr = lang === 'ar';
 
   return (
-    <div className="flex flex-col shrink-0 z-30 select-none">
-      {/* Single Minimal Studio Header Bar matching mockup */}
-      <header className="h-10 bg-[var(--studio-topbar)] border-b border-[var(--studio-border)] px-3 md:px-4 flex items-center justify-between gap-2 text-xs">
+    <div className="fixed left-0 top-0 bottom-0 w-[156px] flex flex-col z-40 select-none">
+      {/* Side Studio Bar (was the top header) */}
+      <header className="h-full bg-[var(--studio-topbar)] border-r border-[var(--studio-border)] p-2 flex flex-col items-stretch justify-start gap-3 text-xs">
         {/* Left: Brand Title */}
-        <div className="flex items-center gap-2 min-w-0 shrink-0">
-          <div className="flex items-center gap-1.5 font-semibold tracking-tight text-[var(--studio-text)] whitespace-nowrap">
+        <div className="flex items-center gap-2 min-w-0 shrink-0 pb-2 border-b border-[var(--studio-border-subtle)]">
+          <div className="flex flex-col leading-tight font-semibold tracking-tight text-[var(--studio-text)]">
             <span className="text-[13px] font-bold">Lama</span>
-            <span className="text-[var(--studio-border)] font-normal">|</span>
             <span className="text-[12px] font-medium text-[var(--studio-text-muted)]">
               Quick Design Studio
             </span>
@@ -233,10 +232,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         {/* Center: Editable Page Width × Height + Presets + Selected Element Dimensions */}
         <div
           ref={sizePopoverRef}
-          className="relative flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-mono tabular-nums whitespace-nowrap shrink-0"
+          className="relative flex flex-wrap items-center gap-1.5 py-0.5 text-[11px] font-mono tabular-nums shrink-0"
           title={isAr ? 'تحرير عرض وطول الصفحة بالبكسل (اضغط Enter للتطبيق)' : 'Edit page width & height in pixels (press Enter to apply)'}
         >
-          <span className="hidden md:inline text-[var(--studio-text-muted)] text-[10.5px]">
+          <span className="w-full text-[var(--studio-text-muted)] text-[10.5px]">
             {isAr ? 'الصفحة' : 'Page'}
           </span>
 
@@ -309,7 +308,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           {sizePresetsOpen && (
             <div
               dir="rtl"
-              className="absolute top-full right-0 mt-1.5 w-52 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] text-[var(--studio-text)] z-50"
+              className="absolute left-full top-0 ml-2 w-52 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] text-[var(--studio-text)] z-50"
             >
               <div className="px-2.5 py-1 text-[10px] font-bold text-[var(--studio-text-muted)] border-b border-[var(--studio-border-subtle)]">
                 مقاسات جاهزة للصفحة
@@ -334,8 +333,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           )}
 
           {selectedItemBounds && (
-            <div className="hidden lg:flex items-center gap-1.5">
-              <span className="text-[var(--studio-border)]">·</span>
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[var(--studio-text-muted)]">
                 {selectedItemBounds.label}
               </span>
@@ -346,8 +344,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           )}
         </div>
 
-        {/* Right: Undo, Redo & Rounded Dark "File" Pill Dropdown */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Tools: Undo, Redo & Rounded Dark "File" Pill Dropdown */}
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onUndo}
@@ -412,7 +410,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <div
                 dir="rtl"
                 data-preserve-size="true"
-                className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] leading-[16px] text-[var(--studio-text)] z-50"
+                className="absolute left-full top-0 ml-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] leading-[16px] text-[var(--studio-text)] z-50"
               >
                 <MenuItem
                   icon={<Layers className="w-3.5 h-3.5" />}
@@ -571,7 +569,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <div
                 dir="rtl"
                 data-preserve-size="true"
-                className="absolute right-0 top-full mt-1.5 w-64 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-2xl p-3 text-[11px] leading-[15px] text-[var(--studio-text)] z-50 flex flex-col gap-2.5"
+                className="absolute left-full top-0 ml-2 w-64 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-2xl p-3 text-[11px] leading-[15px] text-[var(--studio-text)] z-50 flex flex-col gap-2.5"
               >
                 <div className="flex items-center justify-between border-b border-[var(--studio-border-subtle)] pb-1.5">
                   <span className="font-bold text-[11px]">مقاسات الواجهة (عدا الكيبورد)</span>
@@ -703,7 +701,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
 
             {fileMenuOpen && (
-              <div className="absolute right-0 mt-1.5 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1.5 text-[12px] text-[var(--studio-text)] z-50">
+              <div className="absolute left-full top-0 ml-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1.5 text-[12px] text-[var(--studio-text)] z-50">
                 <MenuItem
                   icon={<FilePlus2 className="w-3.5 h-3.5" />}
                   label={isAr ? 'جديد (New)' : 'New'}

@@ -5,7 +5,9 @@ export type VectorShapeCategory =
   | 'ui'
   | 'social'
   | 'media'
-  | 'arrows';
+  | 'arrows'
+  | 'maps'
+  | 'imported';
 
 export interface VectorShapeItem {
   id: string;
@@ -28,6 +30,8 @@ export const VECTOR_SHAPE_CATEGORIES: { id: VectorShapeCategory; arLabel: string
   { id: 'social', arLabel: 'سوشيال', enLabel: 'Social' },
   { id: 'media', arLabel: 'وسائط وأعمال', enLabel: 'Media' },
   { id: 'arrows', arLabel: 'أسهم', enLabel: 'Arrows' },
+  { id: 'maps', arLabel: 'خرائط', enLabel: 'Maps' },
+  { id: 'imported', arLabel: 'مستوردة', enLabel: 'Imported' },
 ];
 
 /**
