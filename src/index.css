@@ -213,9 +213,9 @@
 
 /* Touch-friendly draggable panel resizers (Left / Right / Bottom bars) */
 .panel-resizer-x {
-  width: 14px;
-  margin-left: -7px;
-  margin-right: -7px;
+  width: 18px;
+  margin-left: -9px;
+  margin-right: -9px;
   cursor: col-resize;
   touch-action: none;
   position: relative;
@@ -228,10 +228,10 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 2px;
-  height: 36px;
+  width: 4px;
+  height: 44px;
   border-radius: 999px;
-  background: transparent;
+  background: #c9c9c9; /* ظاهر دائماً ليسهل سحبه باللمس (آيباد) */
   transition: background-color 120ms ease, height 120ms ease;
 }
 .panel-resizer-x:hover::after,

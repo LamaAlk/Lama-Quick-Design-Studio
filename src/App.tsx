@@ -4915,6 +4915,21 @@ export default function App() {
     });
   };
 
+  // سحب وإفلات لترتيب الطبقات: نقل الطبقة إلى موضع معيّن
+  const handleMoveLayerTo = (id: string, toIndex: number) => {
+    const from = currentPage.layers.findIndex((l) => l.id === id);
+    if (from === -1) return;
+    const target = Math.max(0, Math.min(currentPage.layers.length - 1, toIndex));
+    if (target === from) return;
+    pushHistory('Reorder Layer');
+    mutateCurrentPage((p) => {
+      const next = [...p.layers];
+      const [moved] = next.splice(from, 1);
+      next.splice(target, 0, moved);
+      return { ...p, layers: next };
+    });
+  };
+
   const handleUpdateLayer = (id: string, patch: Partial<EditorLayer>) => {
     mutateCurrentPage((p) => ({
       ...p,
@@ -5365,6 +5380,7 @@ export default function App() {
     onDeleteLayer: handleDeleteLayer,
     onDuplicateLayer: handleDuplicateLayer,
     onMoveLayerOrder: handleMoveLayerOrder,
+    onMoveLayerTo: handleMoveLayerTo,
     onUpdateLayer: handleUpdateLayer,
     onUpdateLayerEffects: handleUpdateLayerEffects,
     onUpdateEffectMask: handleUpdateEffectMask,

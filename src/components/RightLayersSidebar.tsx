@@ -37,6 +37,7 @@ import {
   CornerDownRight,
   Droplets,
   Eye,
+  GripVertical,
   Hand,
   EyeOff,
   Layers,
@@ -65,6 +66,7 @@ interface RightLayersSidebarProps {
   onDeleteLayer: (id: string) => void;
   onDuplicateLayer: (id: string) => void;
   onMoveLayerOrder: (id: string, dir: 'up' | 'down') => void;
+  onMoveLayerTo?: (id: string, toIndex: number) => void;
   onUpdateLayer: (id: string, patch: Partial<EditorLayer>) => void;
   onUpdateLayerEffects: (id: string, patch: Partial<LayerEffects>) => void;
   onUpdateEffectMask: (
@@ -167,6 +169,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   onDeleteLayer,
   onDuplicateLayer,
   onMoveLayerOrder,
+  onMoveLayerTo,
   onUpdateLayer,
   onUpdateLayerEffects,
   onUpdateEffectMask,
@@ -211,6 +214,61 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   onSelectArrowTool,
   onToggleHandMode,
 }) => {
+  // ===== سحب وإفلات ترتيب الطبقات (يعمل باللمس والفأرة) =====
+  const layerListRef = useRef<HTMLDivElement | null>(null);
+  const [layerDrag, setLayerDrag] = useState<{ id: string; from: number; over: number } | null>(null);
+
+  const rowIndexAtY = (clientY: number): number | null => {
+    const list = layerListRef.current;
+    if (!list) return null;
+    const rows = Array.from(list.querySelectorAll<HTMLElement>('[data-layer-row]'));
+    if (!rows.length) return null;
+    for (const r of rows) {
+      const b = r.getBoundingClientRect();
+      if (clientY < b.top + b.height / 2) return Number(r.dataset.layerRow);
+    }
+    return rows.length - 1;
+  };
+
+  const startLayerDrag = (e: React.PointerEvent<HTMLDivElement>, id: string, index: number) => {
+    if (e.button !== undefined && e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    setLayerDrag({ id, from: index, over: index });
+  };
+
+  const moveLayerDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!layerDrag) return;
+    const list = layerListRef.current;
+    if (list) {
+      const b = list.getBoundingClientRect();
+      if (e.clientY < b.top + 28) list.scrollTop -= 8;
+      else if (e.clientY > b.bottom - 28) list.scrollTop += 8;
+    }
+    const over = rowIndexAtY(e.clientY);
+    if (over !== null && over !== layerDrag.over) setLayerDrag({ ...layerDrag, over });
+  };
+
+  const endLayerDrag = () => {
+    if (!layerDrag) return;
+    const { id, from, over } = layerDrag;
+    setLayerDrag(null);
+    if (over === from) return;
+    if (onMoveLayerTo) onMoveLayerTo(id, over);
+    else {
+      // احتياطي: خطوات متتالية للأعلى/للأسفل
+      const dir = over < from ? 'up' : 'down';
+      for (let i = 0; i < Math.abs(over - from); i++) onMoveLayerOrder(id, dir);
+    }
+  };
+
+  const cancelLayerDrag = () => setLayerDrag(null);
+
   const [drawerTab, setDrawerTabState] = useState<'layers' | 'effects' | '3d' | 'code'>(initialTab);
   const setDrawerTab = (next: 'layers' | 'effects' | '3d' | 'code') => {
     setDrawerTabState(next);
@@ -706,6 +764,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
     return keycapSection;
   }
 
+
   return (
     <aside
       style={!compact ? { width: `${panelWidth}px` } : undefined}
@@ -958,8 +1017,36 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto studio-scrollbar p-1 flex flex-col gap-1">
+              <div
+                ref={layerListRef}
+                className="flex-1 overflow-y-auto studio-scrollbar p-1 flex flex-col gap-1"
+              >
                 {layers.map((layer, index) => (
+                  <div
+                    key={layer.id}
+                    data-layer-row={index}
+                    className={`relative flex items-stretch gap-0.5 transition-opacity ${
+                      layerDrag?.id === layer.id ? 'opacity-40' : ''
+                    }`}
+                  >
+                    {layerDrag && layerDrag.over === index && layerDrag.from > index && (
+                      <div className="absolute -top-[3px] inset-x-1 h-[3px] rounded-full bg-[#3B82F6] z-10 pointer-events-none" />
+                    )}
+                    {layerDrag && layerDrag.over === index && layerDrag.from < index && (
+                      <div className="absolute -bottom-[3px] inset-x-1 h-[3px] rounded-full bg-[#3B82F6] z-10 pointer-events-none" />
+                    )}
+                    <div
+                      title="اسحب لترتيب الطبقة"
+                      onPointerDown={(e) => startLayerDrag(e, layer.id, index)}
+                      onPointerMove={moveLayerDrag}
+                      onPointerUp={endLayerDrag}
+                      onPointerCancel={cancelLayerDrag}
+                      style={{ touchAction: 'none' }}
+                      className="shrink-0 w-5 flex items-center justify-center rounded-md text-[var(--studio-text-muted)] hover:bg-black/5 hover:text-[var(--studio-text)] cursor-grab active:cursor-grabbing"
+                    >
+                      <GripVertical className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
                   <LayerCard
                     key={layer.id}
                     layer={layer}
@@ -989,6 +1076,8 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
                       onUpdateLayer(layer.id, { clipToBelow: !layer.clipToBelow })
                     }
                   />
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
@@ -1514,6 +1603,7 @@ const LayerCard: React.FC<LayerCardProps> = ({
   const hasOtherFx =
     layer.type === 'effect' &&
     enabledStack.some((item) => item.kind !== 'blur' && item.kind !== 'frosted-glass');
+
 
   return (
     <div
