@@ -4,13 +4,13 @@ import { downloadStandaloneIndexHtml } from '../utils/standaloneExport';
 import {
   ArrowLeftRight,
   BookOpen,
-  ChevronDown,
   Circle,
   Code2,
   Columns2,
   Download,
   FilePlus2,
   FolderOpen,
+  Frame,
   Globe,
   Languages,
   Layers,
@@ -216,28 +216,41 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const isAr = lang === 'ar';
 
   return (
-    <div className="fixed left-0 top-0 bottom-0 w-[156px] flex flex-col z-40 select-none">
+    <div className="fixed right-0 top-0 bottom-0 w-[50px] flex flex-col z-40 select-none">
       {/* Side Studio Bar (was the top header) */}
-      <header className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-r border-[var(--studio-border)] p-2 flex flex-col items-stretch justify-start gap-3 text-xs">
+      <header className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-l border-[var(--studio-border)] px-1 flex flex-col items-center justify-start gap-2 text-xs">
         {/* Left: Brand Title */}
-        <div className="flex items-center gap-2 min-w-0 shrink-0 pb-2 border-b border-[var(--studio-border-subtle)]">
-          <div className="flex flex-col leading-tight font-semibold tracking-tight text-[var(--studio-text)]">
-            <span className="text-[13px] font-bold">Lama</span>
-            <span className="text-[12px] font-medium text-[var(--studio-text-muted)]">
-              Quick Design Studio
-            </span>
-          </div>
+        <div
+          title="Lama | Quick Design Studio"
+          className="w-8 h-8 mt-1 shrink-0 rounded-full bg-[#1F1F1F] text-white flex items-center justify-center text-[13px] font-bold"
+        >
+          L
         </div>
 
         {/* Center: Editable Page Width × Height + Presets + Selected Element Dimensions */}
         <div
           ref={sizePopoverRef}
-          className="relative flex flex-wrap items-center gap-1.5 py-0.5 text-[11px] font-mono tabular-nums shrink-0"
+          className="relative flex flex-col items-center text-[11px] font-mono tabular-nums shrink-0"
           title={isAr ? 'تحرير عرض وطول الصفحة بالبكسل (اضغط Enter للتطبيق)' : 'Edit page width & height in pixels (press Enter to apply)'}
         >
-          <span className="w-full text-[var(--studio-text-muted)] text-[10.5px]">
-            {isAr ? 'الصفحة' : 'Page'}
-          </span>
+          <button
+            type="button"
+            onClick={() => setSizePresetsOpen((v) => !v)}
+            title={isAr ? `مقاس الصفحة ${Math.round(pageWidth)}×${Math.round(pageHeight)}` : 'Page size'}
+            className={`w-9 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              sizePresetsOpen
+                ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
+                : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
+            }`}
+          >
+            <Frame className="w-3.5 h-3.5" />
+          </button>
+
+          {sizePresetsOpen && (
+          <div
+            dir="rtl"
+            className="absolute right-full top-0 mr-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl p-2 flex flex-col gap-2 text-[11px] text-[var(--studio-text)] z-50"
+          >
 
           <div
             dir="ltr"
@@ -295,21 +308,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <ArrowLeftRight className="w-3 h-3" />
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSizePresetsOpen((v) => !v)}
-              title={isAr ? 'مقاسات صفحات جاهزة' : 'Page Size Presets'}
-              className="p-0.5 rounded text-[var(--studio-text-muted)] hover:text-[var(--studio-text)] hover:bg-[var(--studio-surface-hover)] transition-colors cursor-pointer"
-            >
-              <ChevronDown className="w-3 h-3" />
-            </button>
           </div>
 
-          {sizePresetsOpen && (
-            <div
-              dir="rtl"
-              className="absolute left-full top-0 ml-2 w-52 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] text-[var(--studio-text)] z-50"
-            >
+          {(
+            <div className="py-1">
               <div className="px-2.5 py-1 text-[10px] font-bold text-[var(--studio-text-muted)] border-b border-[var(--studio-border-subtle)]">
                 مقاسات جاهزة للصفحة
               </div>
@@ -342,10 +344,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </span>
             </div>
           )}
+          </div>
+          )}
         </div>
 
         {/* Tools: Undo, Redo & Rounded Dark "File" Pill Dropdown */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <div className="flex flex-col items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={onUndo}
@@ -395,22 +399,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               onClick={() => setAddonsOpen((v) => !v)}
               title="قائمة الإضافات: صانع المتيريال · خامات 3D للكتب · فلاتر وألوان"
               aria-expanded={addonsOpen}
-              className={`h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+              className={`relative w-9 h-8 rounded-lg border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
                 addonsOpen || isMaterialForgeOpen || isLeather3DOpen || isColorFiltersOpen
                   ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
                   : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
               }`}
             >
               <Layers className="w-3 h-3 shrink-0" />
-              <span>إضافات</span>
-              <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
             </button>
 
             {addonsOpen && (
               <div
                 dir="rtl"
                 data-preserve-size="true"
-                className="absolute left-full top-0 ml-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] leading-[16px] text-[var(--studio-text)] z-50"
+                className="absolute right-full top-0 mr-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1 text-[11px] leading-[16px] text-[var(--studio-text)] z-50"
               >
                 <MenuItem
                   icon={<Layers className="w-3.5 h-3.5" />}
@@ -464,14 +466,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   ? 'تحرير صفحات الويب HTML أو من GitHub ورفع التعديل بزر حفظ وإطلاق'
                   : 'Edit Web HTML or GitHub pages and Save & Launch'
               }
-              className={`h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+              className={`relative w-9 h-8 rounded-lg border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
                 isWebHtmlEditorOpen
                   ? 'bg-[#0084ff] text-white border-[#0084ff]'
                   : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
               }`}
             >
               <Code2 className="w-3 h-3 shrink-0" />
-              <span>{isAr ? 'محرر الويب' : 'Web HTML'}</span>
             </button>
           )}
 
@@ -481,14 +482,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             onClick={handleQuickDownloadHtml}
             disabled={downloadingHtml}
             title="تحميل ملف index.html عادي مستقل جاهز للرفع المباشر على GitHub Pages"
-            className="h-7 px-2.5 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)] disabled:opacity-60"
+            className="relative w-9 h-8 rounded-lg border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)] disabled:opacity-60"
           >
             {downloadingHtml ? (
               <Loader2 className="w-3 h-3 shrink-0 animate-spin" />
             ) : (
               <Download className="w-3 h-3 shrink-0" />
             )}
-            <span>تحميل HTML</span>
           </button>
 
           {/* Split-Screen Pinterest / Explore / Smart Library Button right next to File */}
@@ -505,16 +505,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 : 'Open Pinterest, Explore & Smart Library'
             }
             aria-pressed={isSplitBrowserOpen}
-            className={`h-7 px-2.5 rounded-full border text-xs font-medium transition-colors flex items-center justify-center gap-1 shadow-sm ${
+            className={`relative w-9 h-8 rounded-lg border text-xs font-medium transition-colors flex items-center justify-center gap-1 shadow-sm ${
               isSplitBrowserOpen
                 ? 'bg-[#1F1F1F] border-[#c8a96a] text-[#f5e1b5]'
                 : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
             }`}
           >
             <Columns2 className="w-3.5 h-3.5" />
-            <Globe className="w-3 h-3 opacity-85" />
             {libraryCount > 0 && (
-              <span className="px-1 rounded-full bg-[#c8a96a] text-[#18191c] text-[9px] font-mono font-bold leading-tight">
+              <span className="absolute -top-1 -left-1 px-1 rounded-full bg-[#c8a96a] text-[#18191c] text-[9px] font-mono font-bold leading-tight">
                 {libraryCount}
               </span>
             )}
@@ -534,7 +533,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 : 'Lock in Fullscreen Mode'
             }
             aria-pressed={isFullscreen}
-            className={`h-7 px-2.5 rounded-full border text-xs font-medium transition-colors flex items-center justify-center gap-1 shadow-sm ${
+            className={`relative w-9 h-8 rounded-lg border text-xs font-medium transition-colors flex items-center justify-center gap-1 shadow-sm ${
               isFullscreen
                 ? 'bg-[#1F1F1F] border-[#c8a96a] text-[#f5e1b5]'
                 : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
@@ -555,21 +554,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               onClick={() => setUiDensityOpen((v) => !v)}
               title="التحكم بحجم النص وارتفاع الأيقونات والأزرار والأسطر (عدا أزرار الكيبورد)"
               aria-pressed={uiDensityOpen}
-              className={`h-7 px-2 rounded-full border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
+              className={`relative w-9 h-8 rounded-lg border font-semibold transition-colors flex items-center justify-center gap-1 shadow-sm whitespace-nowrap cursor-pointer ${
                 uiDensityOpen
                   ? 'bg-[var(--studio-accent)] text-white border-[var(--studio-accent)]'
                   : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
               }`}
             >
               <SlidersHorizontal className="w-3 h-3 shrink-0" />
-              <span>مقاسات</span>
             </button>
 
             {uiDensityOpen && (
               <div
                 dir="rtl"
                 data-preserve-size="true"
-                className="absolute left-full top-0 ml-2 w-64 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-2xl p-3 text-[11px] leading-[15px] text-[var(--studio-text)] z-50 flex flex-col gap-2.5"
+                className="absolute right-full top-0 mr-2 w-64 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-2xl p-3 text-[11px] leading-[15px] text-[var(--studio-text)] z-50 flex flex-col gap-2.5"
               >
                 <div className="flex items-center justify-between border-b border-[var(--studio-border-subtle)] pb-1.5">
                   <span className="font-bold text-[11px]">مقاسات الواجهة (عدا الكيبورد)</span>
@@ -681,13 +679,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }
             aria-label={isAr ? 'دليل التعليمات حسب الاختصاص' : 'Instructions Guide'}
             aria-pressed={isGuideOpen}
-            className={`h-7 px-2 rounded-full border font-bold transition-colors flex items-center justify-center shadow-sm cursor-pointer whitespace-nowrap ${
+            className={`relative w-9 h-8 rounded-lg border font-bold transition-colors flex items-center justify-center shadow-sm cursor-pointer whitespace-nowrap ${
               isGuideOpen
                 ? 'bg-[var(--studio-accent)] border-[var(--studio-accent)] text-white'
                 : 'bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]'
             }`}
           >
-            ! ()
+            !
           </button>
 
           {/* File Dropdown Pill */}
@@ -695,13 +693,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <button
               type="button"
               onClick={() => setFileMenuOpen((v) => !v)}
-              className="h-7 px-4 rounded-full bg-[#1F1F1F] hover:bg-[#333333] text-white text-xs font-medium tracking-wide transition-colors flex items-center justify-center shadow-sm"
+              className="relative w-9 h-8 rounded-lg bg-[#1F1F1F] hover:bg-[#333333] text-white text-xs font-medium tracking-wide transition-colors flex items-center justify-center shadow-sm"
             >
-              {isAr ? 'ملف' : 'File'}
+              <FolderOpen className="w-3.5 h-3.5" />
             </button>
 
             {fileMenuOpen && (
-              <div className="absolute left-full top-0 ml-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1.5 text-[12px] text-[var(--studio-text)] z-50">
+              <div className="absolute right-full top-0 mr-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl py-1.5 text-[12px] text-[var(--studio-text)] z-50">
                 <MenuItem
                   icon={<FilePlus2 className="w-3.5 h-3.5" />}
                   label={isAr ? 'جديد (New)' : 'New'}

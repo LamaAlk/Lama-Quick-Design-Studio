@@ -5487,7 +5487,7 @@ export default function App() {
     <div
       className={`${
         isFullscreen ? 'fixed inset-0 z-40 overscroll-none' : 'h-[100dvh] w-screen'
-      } pl-[156px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
+      } pr-[50px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
     >
       <TopToolbar
         theme={theme}
