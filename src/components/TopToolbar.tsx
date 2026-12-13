@@ -218,7 +218,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   return (
     <div className="fixed left-0 top-0 bottom-0 w-[156px] flex flex-col z-40 select-none">
       {/* Side Studio Bar (was the top header) */}
-      <header className="h-full bg-[var(--studio-topbar)] border-r border-[var(--studio-border)] p-2 flex flex-col items-stretch justify-start gap-3 text-xs">
+      <header className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-r border-[var(--studio-border)] p-2 flex flex-col items-stretch justify-start gap-3 text-xs">
         {/* Left: Brand Title */}
         <div className="flex items-center gap-2 min-w-0 shrink-0 pb-2 border-b border-[var(--studio-border-subtle)]">
           <div className="flex flex-col leading-tight font-semibold tracking-tight text-[var(--studio-text)]">
@@ -241,7 +241,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
           <div
             dir="ltr"
-            className="flex items-center gap-1 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-md px-1.5 py-0.5"
+            className="flex flex-wrap items-center gap-1 bg-[var(--studio-surface)] border border-[var(--studio-border)] rounded-md px-1.5 py-0.5"
           >
             <input
               type="number"
