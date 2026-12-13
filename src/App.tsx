@@ -92,6 +92,7 @@ import {
 import { ColorStudioPanel } from './components/ColorStudioPanel';
 import { TopToolbar } from './components/TopToolbar';
 import { WorkspaceModeTabsBar } from './components/WorkspaceModeTabsBar';
+import { WebCodePanel } from './components/WebCodePanel';
 import { BottomInspectorBar } from './components/BottomInspectorBar';
 import { RightLayersSidebar } from './components/RightLayersSidebar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
@@ -203,6 +204,7 @@ export default function App() {
   const [handMode, setHandMode] = useState<boolean>(false);
   const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
+  const [workspaceView, setWorkspaceView] = useState<'design' | 'code'>('design');
   const [leftPanelTab, setLeftPanelTab] = useState<'color' | 'calligraphy' | 'shapes'>('color');
   const [rightPanelWidth, setRightPanelWidth] = useState<number>(310);
   const [bottomPanelHeight, setBottomPanelHeight] = useState<number | null>(null);
@@ -6007,6 +6009,30 @@ export default function App() {
 
             {/* Center Viewport + Horizontal Pages Filmstrip */}
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
+              {/* تبويبا مساحة العمل: الرسم | كود HTML */}
+              <div dir="rtl" className="shrink-0 flex items-center gap-1 px-2 pt-1 bg-[var(--studio-panel-alt)] border-b border-[var(--studio-border)]">
+                {(
+                  [
+                    { id: 'design', label: 'مساحة الرسم' },
+                    { id: 'code', label: 'كود HTML' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setWorkspaceView(t.id)}
+                    className={`h-7 px-3 rounded-t-md border border-b-0 font-semibold cursor-pointer ${
+                      workspaceView === t.id
+                        ? 'bg-[var(--studio-bg)] text-[var(--studio-text)] border-[var(--studio-border)]'
+                        : 'bg-transparent text-[var(--studio-text-muted)] border-transparent hover:text-[var(--studio-text)]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              {workspaceView === 'code' && <WebCodePanel page={currentPage} revision={revision} />}
+              <div className={workspaceView === 'design' ? 'flex-1 flex flex-col min-w-0 min-h-0' : 'hidden'}>
               <CanvasWorkspace
                 handMode={handMode}
                 page={currentPage}
@@ -6113,6 +6139,7 @@ export default function App() {
                 onCommitVectorPen={handleCommitVectorPen}
                 onClearVectorPen={handleClearVectorPen}
               />
+              </div>
 
               {/* Horizontal Pages Squares Strip at the Bottom (Desktop & Mobile!) */}
               <PageFilmstripBar
