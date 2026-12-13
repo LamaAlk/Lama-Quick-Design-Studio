@@ -689,24 +689,6 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={handleAddStop}
-                disabled={gradient.stops.length >= 10}
-                title="إضافة نقطة لون للتدرج"
-                className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-[var(--studio-accent)] disabled:opacity-40 whitespace-nowrap"
-              >
-                + نقطة
-              </button>
-              <button
-                type="button"
-                onClick={handleRemoveStop}
-                disabled={gradient.stops.length <= 2}
-                title="حذف النقطة المحددة (يبقى نقطتان على الأقل)"
-                className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-rose-600 hover:border-rose-500 disabled:opacity-40 whitespace-nowrap"
-              >
-                − حذف النقطة
-              </button>
-              <button
-                type="button"
                 onClick={onActivateGradientTool}
                 title="Drag Gradient directly on canvas"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition-colors ${
@@ -731,8 +713,9 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
           </div>
 
           {/* Side-by-Side Split: Vertical Gradient Box (Left) + Color Wheel & Sliders (Right) */}
-          <div dir="ltr" className="flex items-stretch gap-2 min-w-0">
-            {/* Left Column: Tall Interactive Gradient Canvas (Click anywhere to add circle, double-click circle to delete) */}
+          <div dir="ltr" className="flex flex-col gap-2 min-w-0">
+            {/* صف خاص لمربع التدرج 200×150 + أزرار النقاط */}
+            <div className="flex items-center gap-2 min-w-0">
             <div
               ref={gradBoxRef}
               onPointerDown={(e) => {
@@ -744,12 +727,12 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                 handleAddStopAt(nx, ny, true, e.clientX, e.clientY);
               }}
               title="اضغط في أي مكان لإضافة دائرة لون · اضغط مرتين على أي دائرة لحذفها"
-              className="relative w-[42%] shrink-0 min-h-[164px] rounded-xl checkerboard-dark border border-[var(--studio-border)] overflow-hidden touch-none cursor-crosshair"
+              className="relative w-[200px] h-[150px] shrink-0 rounded-xl checkerboard-dark border border-[var(--studio-border)] overflow-hidden touch-none cursor-crosshair"
             >
               <canvas
                 ref={gradCanvasRef}
-                width={140}
-                height={210}
+                width={200}
+                height={150}
                 className="w-full h-full block pointer-events-none"
               />
 
@@ -968,6 +951,28 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
                   </button>
                 </div>
               </div>
+            </div>
+
+            <div dir="rtl" className="flex-1 min-w-0 flex flex-col gap-1.5">
+              <button
+                type="button"
+                onClick={handleAddStop}
+                disabled={gradient.stops.length >= 10}
+                title="إضافة نقطة لون للتدرج"
+                className="w-full px-1.5 py-1 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-[var(--studio-accent)] disabled:opacity-40 whitespace-nowrap"
+              >
+                + نقطة
+              </button>
+              <button
+                type="button"
+                onClick={handleRemoveStop}
+                disabled={gradient.stops.length <= 2}
+                title="حذف النقطة المحددة (يبقى نقطتان على الأقل)"
+                className="w-full px-1.5 py-1 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-rose-600 hover:border-rose-500 disabled:opacity-40 whitespace-nowrap"
+              >
+                − حذف النقطة
+              </button>
+            </div>
             </div>
 
             {/* Right Column: Hex Bar + Color Wheel + H/S/L/A Sliders */}
