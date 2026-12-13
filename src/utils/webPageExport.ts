@@ -86,7 +86,12 @@ export function buildWebPage(page: EditorPage, title = 'تصميم'): WebPageBui
   // الطبقات مخزنة من الأعلى للأسفل؛ HTML يرسم من الأسفل للأعلى
   const ordered = [...page.layers].reverse();
   let n = 0;
+  let clipBase: HTMLCanvasElement | null = null;
   ordered.forEach((layer, zi) => {
+    if (!layer.clipToBelow) {
+      clipBase =
+        layer.type === 'raster' && layer.visible ? renderLayerToPageCanvas(layer as RasterLayer, W, H) : null;
+    }
     if (!layer.visible || layer.opacity <= 0) return;
     n += 1;
     const id = slug(n);
@@ -99,6 +104,16 @@ export function buildWebPage(page: EditorPage, title = 'تصميم'): WebPageBui
     if (layer.type === 'raster') {
       const r = layer as RasterLayer;
       const pageCanvas = renderLayerToPageCanvas(r, W, H);
+      // طبقة مقصوصة داخل شكل الطبقة التي تحتها
+      if (layer.clipToBelow && clipBase) {
+        const cctx = pageCanvas.getContext('2d');
+        if (cctx) {
+          cctx.save();
+          cctx.globalCompositeOperation = 'destination-in';
+          cctx.drawImage(clipBase, 0, 0);
+          cctx.restore();
+        }
+      }
       const b = alphaBounds(pageCanvas);
       if (!b) return;
       const pos = `left: ${b.x}px; top: ${b.y}px; width: ${b.w}px; height: ${b.h}px;`;

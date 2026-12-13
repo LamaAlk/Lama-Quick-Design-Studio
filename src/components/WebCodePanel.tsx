@@ -120,11 +120,12 @@ export const WebCodePanel: React.FC<WebCodePanelProps> = ({ page, revision }) =>
         <div ref={previewBoxRef} className="relative min-h-0 overflow-hidden flex items-center justify-center bg-[var(--studio-bg)]">
           {build && (
             <div
+              dir="ltr"
               style={{
                 width: page.width * scale,
                 height: page.height * scale,
               }}
-              className="shadow-lg bg-white"
+              className="relative overflow-hidden shadow-lg bg-white"
             >
               <iframe
                 title="معاينة الصفحة"
@@ -136,6 +137,9 @@ export const WebCodePanel: React.FC<WebCodePanelProps> = ({ page, revision }) =>
                   transformOrigin: 'top left',
                   border: 0,
                   display: 'block',
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
                 }}
               />
             </div>
