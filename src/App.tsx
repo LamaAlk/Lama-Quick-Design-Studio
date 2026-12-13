@@ -5399,8 +5399,16 @@ export default function App() {
   const sharedRightProps = {
     handMode,
     onSelectArrowTool: () => {
-      setActiveTool('move');
+      // زر السهم: يخرج من أي وضع (رسم/تعديل/شد/زوايا/ماسك/قص) ويرجع لتحديد الشكل عادي
+      if (activeTool === 'vector-pen' && vectorPenPoints.length >= 2 && !editingVectorLayerId) {
+        handleCommitVectorPen(); // لا يضيع الرسم الجاري: يُثبَّت كشكل ثم نخرج
+      }
+      exitToArrowRef.current();
       setHandMode(false);
+      setEditingVectorLayerId(null);
+      setSelectedVectorPointIdx(null);
+      setJoinPointSelection([]);
+      setVectorPen((prev) => ({ ...prev, pullMode: false, editCornersMode: false, joinPointsMode: false }));
     },
     onToggleHandMode: () => setHandMode((v) => !v),
     layers: currentPage.layers,

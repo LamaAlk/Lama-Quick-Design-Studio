@@ -1512,6 +1512,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
         </div>
       </div>
 
+      {!compact && keycapSection}
     </aside>
   );
 };
