@@ -4633,11 +4633,11 @@ export default function App() {
 
       mutateCurrentPage((p) => ({
         ...p,
-        layers: [...p.layers, layer],
+        layers: [layer, ...p.layers],
         activeLayerId: layer.id,
       }));
       setActiveTool('move');
-      setToast(`تم إضافة الشكل "${item.arName}" كطبقة فيكتور`);
+      setToast(item.arName ? `تم إضافة الشكل "${item.arName}" كطبقة فيكتور` : 'تم إضافة الشكل كطبقة فيكتور');
     },
     [currentPage.width, currentPage.height, brush, pushHistory, mutateCurrentPage]
   );

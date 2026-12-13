@@ -568,6 +568,33 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const padSide: 'left' | 'right' | null =
       padAttr === 'left' || padAttr === 'right' ? padAttr : null;
 
+    // نقرتان في وضع السهم: على الطرف = تحرير النقاط، في الداخل = نافذة اللون
+    if (activeTool === 'move' && !handMode && !padSide && e.isPrimary) {
+      const insideUi = targetEl?.closest?.('button, input, select, textarea, [data-preserve-size="true"]');
+      if (!insideUi) {
+        const now = Date.now();
+        const last = lastTapRef.current;
+        const isDouble =
+          !!last && now - last.t < 380 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
+        lastTapRef.current = isDouble ? null : { t: now, x: e.clientX, y: e.clientY };
+        if (isDouble) {
+          const { x, y } = toCanvasCoords(e.clientX, e.clientY);
+          const rect = compositeRef.current?.getBoundingClientRect();
+          const unit = rect && rect.width ? page.width / rect.width : 1;
+          const hit = hitTestLayer(x, y, unit);
+          if (hit) {
+            cancelActiveDrawingForNav();
+            onSelectLayer(hit.layer.id);
+            if (hit.edge) onRequestEditLayerPoints?.(hit.layer.id);
+            else onRequestShapeColorPopup?.(hit.layer.id, e.clientX, e.clientY);
+            e.stopPropagation();
+            e.preventDefault();
+            return;
+          }
+        }
+      }
+    }
+
     // أداة اليد: إصبع واحد أو الفأرة يسحب مساحة العمل
     if (handMode && !padSide) {
       if (!handPanRef.current) {
@@ -891,19 +918,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
         const rect = compositeRef.current?.getBoundingClientRect();
         const unit = rect && rect.width ? page.width / rect.width : 1;
         const hit = !ctrl ? hitTestLayer(x, y, unit) : null;
-        const now = Date.now();
-        const last = lastTapRef.current;
-        const isDouble =
-          !!last && now - last.t < 380 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 24;
-        lastTapRef.current = isDouble ? null : { t: now, x: e.clientX, y: e.clientY };
-        if (isDouble && hit) {
-          activePointerIdRef.current = null;
-          onSelectLayer(hit.layer.id);
-          if (hit.edge) onRequestEditLayerPoints?.(hit.layer.id);
-          else onRequestShapeColorPopup?.(hit.layer.id, e.clientX, e.clientY);
-          return;
-        }
-        if (hit && hit.layer.id !== activeLayer?.id) {
+        const isBottomLayer = hit && page.layers.length > 1 && page.layers[page.layers.length - 1].id === hit.layer.id;
+        if (hit && !isBottomLayer && hit.layer.id !== activeLayer?.id) {
           onSelectLayer(hit.layer.id);
           if (hit.layer.locked) {
             activePointerIdRef.current = null;
