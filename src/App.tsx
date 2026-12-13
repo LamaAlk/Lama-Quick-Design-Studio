@@ -201,6 +201,8 @@ export default function App() {
   // User-Resizable Panel Dimensions ("حرية تمديد الأشرطة" + Split-Screen Web Browser!)
   const [leftPanelWidth, setLeftPanelWidth] = useState<number>(284);
   const [handMode, setHandMode] = useState<boolean>(false);
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
   const [leftPanelTab, setLeftPanelTab] = useState<'color' | 'calligraphy' | 'shapes'>('color');
   const [rightPanelWidth, setRightPanelWidth] = useState<number>(310);
   const [bottomPanelHeight, setBottomPanelHeight] = useState<number | null>(null);
@@ -5487,9 +5489,13 @@ export default function App() {
     <div
       className={`${
         isFullscreen ? 'fixed inset-0 z-40 overscroll-none' : 'h-[100dvh] w-screen'
-      } pr-[50px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
+      } pt-[40px] pr-[50px] flex flex-col bg-[var(--studio-bg)] text-[var(--studio-text)] overflow-hidden`}
     >
       <TopToolbar
+        isLeftPanelOpen={leftPanelOpen}
+        isRightPanelOpen={rightPanelOpen}
+        onToggleLeftPanel={() => setLeftPanelOpen((v) => !v)}
+        onToggleRightPanel={() => setRightPanelOpen((v) => !v)}
         theme={theme}
         onChangeTheme={(next) => {
           setTheme(next);
@@ -5706,7 +5712,7 @@ export default function App() {
             {/* Desktop Left Column: 2 Tabs at Top (الألوان + الخط والفيكتور 10) — Freely Resizable! */}
             <div
               style={{ width: `${leftPanelWidth}px` }}
-              className="hidden md:flex flex-col shrink-0 border-r border-[var(--studio-border)] bg-[var(--studio-panel-alt)] overflow-hidden"
+              className={`${leftPanelOpen ? 'hidden md:flex' : 'hidden'} left-panel-plus1 flex-col shrink-0 border-r border-[var(--studio-border)] bg-[var(--studio-panel-alt)] overflow-hidden`}
             >
               {/* Left Panel Top Tab Strip: الألوان | الفيكتور | الأشكال */}
               <div
@@ -5996,7 +6002,7 @@ export default function App() {
               onPointerUp={endPanelResize}
               onPointerCancel={endPanelResize}
               onDoubleClick={() => setLeftPanelWidth(244)}
-              className="hidden md:block panel-resizer-x"
+              className={`${leftPanelOpen ? 'hidden md:block' : 'hidden'} panel-resizer-x`}
             />
 
             {/* Center Viewport + Horizontal Pages Filmstrip */}
@@ -6201,11 +6207,11 @@ export default function App() {
           onPointerUp={endPanelResize}
           onPointerCancel={endPanelResize}
           onDoubleClick={() => setRightPanelWidth(310)}
-          className="hidden md:block panel-resizer-x"
+          className={`${rightPanelOpen ? 'hidden md:block' : 'hidden'} panel-resizer-x`}
         />
 
         {/* Desktop Dark Right Sidebar: Layers, Effects, 3D Angles Manager, Code Style Studio & 3D Keyboard */}
-        <div className="hidden md:flex shrink-0">
+        <div className={`${rightPanelOpen ? 'hidden md:flex' : 'hidden'} shrink-0`}>
           <RightLayersSidebar
             {...sharedRightProps}
             initialTab={rightDrawerTab}

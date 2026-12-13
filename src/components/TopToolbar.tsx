@@ -10,6 +10,10 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Frame,
   Globe,
   Languages,
@@ -34,6 +38,10 @@ interface TopToolbarProps {
   onToggleLang: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  isLeftPanelOpen?: boolean;
+  isRightPanelOpen?: boolean;
+  onToggleLeftPanel?: () => void;
+  onToggleRightPanel?: () => void;
   pageWidth: number;
   pageHeight: number;
   onResizePage: (width: number, height: number) => void;
@@ -91,6 +99,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleLang,
   isFullscreen,
   onToggleFullscreen,
+  isLeftPanelOpen = true,
+  isRightPanelOpen = true,
+  onToggleLeftPanel,
+  onToggleRightPanel,
   pageWidth,
   pageHeight,
   onResizePage,
@@ -229,7 +241,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const isAr = lang === 'ar';
 
   return (
-    <div className="fixed right-0 top-0 bottom-0 w-[50px] flex flex-col z-40 select-none">
+    <div className="fixed right-0 top-[40px] bottom-0 w-[50px] flex flex-col z-40 select-none">
       {/* Side Studio Bar (was the top header) */}
       <header data-preserve-size="true" className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-l border-[var(--studio-border)] px-1 flex flex-col items-center justify-start gap-2 text-xs">
         {/* Left: Brand Title */}
@@ -239,6 +251,24 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           L
         </div>
+
+        {/* إظهار / إخفاء الشريطين */}
+        <button
+          type="button"
+          onClick={() => onToggleRightPanel?.()}
+          title={isRightPanelOpen ? 'إخفاء شريط الطبقات' : 'إظهار شريط الطبقات'}
+          className="w-9 h-8 shrink-0 rounded-lg border flex items-center justify-center transition-colors cursor-pointer bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]"
+        >
+          {isRightPanelOpen ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
+        </button>
+        <button
+          type="button"
+          onClick={() => onToggleLeftPanel?.()}
+          title={isLeftPanelOpen ? 'إخفاء الشريط الأيسر' : 'إظهار الشريط الأيسر'}
+          className="w-9 h-8 shrink-0 rounded-lg border flex items-center justify-center transition-colors cursor-pointer bg-[var(--studio-surface)] hover:bg-[var(--studio-surface-hover)] border-[var(--studio-border)] text-[var(--studio-text)]"
+        >
+          {isLeftPanelOpen ? <PanelLeftClose className="w-3.5 h-3.5" /> : <PanelLeftOpen className="w-3.5 h-3.5" />}
+        </button>
 
         {/* Center: Editable Page Width × Height + Presets + Selected Element Dimensions */}
         <div

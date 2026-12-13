@@ -161,6 +161,16 @@
   line-height: var(--ui-line-h, 12px) !important;
 }
 
+/* الشريط الأيسر: الخط أكبر بدرجة واحدة */
+#root .left-panel-plus1 :where(div, span, p, label, a, li, button, input, select, textarea, option):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  font-size: calc(var(--ui-text-px, 10px) * var(--ui-font-scale, 1) + 1px);
+  line-height: calc(var(--ui-line-h, 12px) + 1px);
+}
+#root .left-panel-plus1 :where(.text-\[6px\], .text-\[7px\], .text-\[8px\], .text-\[8\.5px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11px\], .text-\[12px\], .text-\[13px\], .text-xs, .text-sm, .text-base):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
+  font-size: calc(var(--ui-text-px, 10px) * var(--ui-font-scale, 1) + 1px) !important;
+  line-height: calc(var(--ui-line-h, 12px) + 1px) !important;
+}
+
 /* Global Icon Height & Width (10px default, user-adjustable) — exempting 3D keyboard & canvas SVGs */
 #root svg.lucide:not(.keyboard-deck *):not(.studio-keycap *):not(.studio-keycap-dark *):not([data-preserve-size="true"]):not([data-preserve-size="true"] *) {
   width: var(--ui-icon-px, 10px) !important;
@@ -203,9 +213,9 @@
 
 /* Touch-friendly draggable panel resizers (Left / Right / Bottom bars) */
 .panel-resizer-x {
-  width: 6px;
-  margin-left: -3px;
-  margin-right: -3px;
+  width: 14px;
+  margin-left: -7px;
+  margin-right: -7px;
   cursor: col-resize;
   touch-action: none;
   position: relative;
