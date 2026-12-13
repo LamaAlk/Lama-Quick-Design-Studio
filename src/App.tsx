@@ -131,6 +131,7 @@ import {
   booleanUniteCanvases,
   renderLayerToPageCanvas,
 } from './utils/shapeBooleanOps';
+import { extractSource as extractBlendSource, renderBlend as renderShapeBlend } from './utils/shapeBlend';
 import { buildSingleVectorShapeSvg, VectorizeResult } from './utils/imageToVector';
 import {
   buildStarterPatternDataUrl,
@@ -3727,6 +3728,73 @@ export default function App() {
     [currentPage.layers, currentPage.activeLayerId, currentPage.width, currentPage.height, activeLayer, pushHistory, mutateCurrentPage]
   );
 
+  // مزج شكلين (Blend) — مثل Illustrator: خطوات وسيطة يتحوّل فيها الشكل السفلي تدريجياً إلى الشكل العلوي
+  const handleShapeBlend = useCallback(
+    (opts: { steps: number; smooth: boolean; separateLayers: boolean }, explicitTargetLayerId?: string) => {
+      const rasterLayers = currentPage.layers.filter(
+        (l): l is RasterLayer => l.type === 'raster' && l.visible && !l.locked
+      );
+      if (rasterLayers.length < 2) {
+        setToast('تحتاج إلى شكلين (طبقتين) على الأقل لعمل المزج');
+        return;
+      }
+      // الشكل الثاني = الطبقة النشطة (أو العلوية)، والشكل الأول = المستهدف أو الطبقة التي تحته
+      const topLayer: RasterLayer =
+        activeLayer && activeLayer.type === 'raster' && !activeLayer.locked
+          ? activeLayer
+          : rasterLayers[rasterLayers.length - 1];
+      let baseLayer: RasterLayer | undefined;
+      if (explicitTargetLayerId && explicitTargetLayerId !== topLayer.id) {
+        baseLayer = rasterLayers.find((l) => l.id === explicitTargetLayerId);
+      }
+      if (!baseLayer) {
+        const topIdx = currentPage.layers.findIndex((l) => l.id === topLayer.id);
+        for (let i = topIdx - 1; i >= 0; i--) {
+          const cand = currentPage.layers[i];
+          if (cand.type === 'raster' && cand.visible && !cand.locked) { baseLayer = cand; break; }
+        }
+        if (!baseLayer) baseLayer = rasterLayers.find((l) => l.id !== topLayer.id);
+      }
+      if (!baseLayer || baseLayer.id === topLayer.id) {
+        setToast('اختر شكلاً ثانياً للمزج');
+        return;
+      }
+      const w = currentPage.width;
+      const h = currentPage.height;
+      const a = extractBlendSource(renderLayerToPageCanvas(baseLayer, w, h));
+      const b = extractBlendSource(renderLayerToPageCanvas(topLayer, w, h));
+      if (!a || !b) {
+        setToast('أحد الشكلين فارغ — لا يوجد ما يُمزج');
+        return;
+      }
+      const { canvases, steps } = renderShapeBlend(a, b, w, h, opts);
+      if (!canvases.length) return;
+      pushHistory('Shape Blend');
+      const created = canvases.map((c, i) => {
+        const l = createBlankRasterLayer(
+          w,
+          h,
+          opts.separateLayers ? `مزج ${i + 1}/${steps}` : `مزج (${baseLayer!.name} ← ${topLayer.name}) · ${steps} خطوة`
+        );
+        l.canvas = c;
+        l.originalCanvas = cloneCanvas(c);
+        return l;
+      });
+      mutateCurrentPage((p) => {
+        const layers = [...p.layers];
+        const bi = layers.findIndex((l) => l.id === baseLayer!.id);
+        const ti = layers.findIndex((l) => l.id === topLayer.id);
+        // الخطوات تُوضع بين الشكلين: فوق الشكل السفلي مباشرة وتحت الشكل العلوي
+        const at = Math.min(bi, ti) + 1;
+        layers.splice(at, 0, ...created);
+        return { ...p, layers, activeLayerId: created[created.length - 1].id };
+      });
+      setActiveTool('move');
+      setToast(`تم المزج بين الشكلين — ${steps} خطوة`);
+    },
+    [currentPage.layers, currentPage.width, currentPage.height, activeLayer, pushHistory, mutateCurrentPage]
+  );
+
   // Enter Post-Drawing Corner/Angle Editing on either the live path OR the selected committed Vector Layer!
   const handleEditVectorCorners = useCallback(() => {
     setJoinPointSelection([]);
@@ -6061,6 +6129,7 @@ export default function App() {
         onEditVectorCorners={handleEditVectorCorners}
         onToggleJoinPointsMode={handleToggleJoinPointsMode}
         onShapeBooleanOp={handleShapeBooleanOp}
+                    onShapeBlend={handleShapeBlend}
         canBooleanShapes={
           currentPage.layers.filter((l) => l.type === 'raster' && l.visible && !l.locked).length >=
           2
@@ -6184,6 +6253,7 @@ export default function App() {
                     onExecuteJoinOrMergePoints={handleExecuteJoinOrMergePoints}
                     onClearJoinPointSelection={() => setJoinPointSelection([])}
                     onShapeBooleanOp={handleShapeBooleanOp}
+                    onShapeBlend={handleShapeBlend}
                     onActivateStraightLineSplit={() => {
                       setActiveTool('slice-line');
                       setToast('التقسيم بخط مستقيم نشط — اسحب خطاً عبر الشكل (اضغط Shift لخط أفقي/عمودي)');
@@ -6802,6 +6872,7 @@ export default function App() {
             onExecuteJoinOrMergePoints={handleExecuteJoinOrMergePoints}
             onClearJoinPointSelection={() => setJoinPointSelection([])}
             onShapeBooleanOp={handleShapeBooleanOp}
+                    onShapeBlend={handleShapeBlend}
             onActivateStraightLineSplit={() => {
               setActiveTool('slice-line');
               setToast('التقسيم بخط مستقيم نشط — اسحب خطاً عبر الشكل (اضغط Shift لخط أفقي/عمودي)');

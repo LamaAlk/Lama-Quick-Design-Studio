@@ -7,6 +7,7 @@ import {
   WorkspaceModeTab,
 } from '../types/editor';
 import {
+  Blend,
   BookOpen,
   Box,
   Check,
@@ -75,6 +76,7 @@ interface WorkspaceModeTabsBarProps {
   onEditVectorCorners?: () => void;
   onToggleJoinPointsMode?: () => void;
   onShapeBooleanOp?: (op: ShapeBooleanOp) => void;
+  onShapeBlend?: (opts: { steps: number; smooth: boolean; separateLayers: boolean }) => void;
   canBooleanShapes?: boolean;
   onCommitVectorPen?: () => void;
 }
@@ -153,6 +155,7 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
   onEditVectorCorners,
   onToggleJoinPointsMode,
   onShapeBooleanOp,
+  onShapeBlend,
   canBooleanShapes = false,
   onCommitVectorPen,
 }) => {
@@ -409,6 +412,14 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
                   label="تقسيم شكلين"
                 />
               </>
+            )}
+            {onShapeBlend && (
+              <QuickChip
+                disabled={!canBooleanShapes}
+                onClick={() => onShapeBlend({ steps: 8, smooth: false, separateLayers: false })}
+                icon={<Blend className="w-3 h-3" />}
+                label="مزج شكلين"
+              />
             )}
             <QuickChip
               active={activeTool === 'pen-bezier'}

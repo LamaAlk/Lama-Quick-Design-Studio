@@ -19,6 +19,7 @@ import { Revolve3DSvgStudio } from './Revolve3DSvgStudio';
 import { ProceduralVectorTextureConfig } from '../utils/proceduralVectorTextures';
 import { ProfilePoint2D } from '../utils/revolve3DSvg';
 import {
+  Blend,
   Box,
   Check,
   Combine,
@@ -80,6 +81,8 @@ interface CalligraphyStudioControlsProps {
   onExecuteJoinOrMergePoints?: (mode: 'connect' | 'merge') => void;
   onClearJoinPointSelection?: () => void;
   onShapeBooleanOp?: (op: ShapeBooleanOp, targetLayerId?: string) => void;
+  /** مزج شكلين (Blend): خطوات وسيطة بين الشكل المستهدف والشكل النشط */
+  onShapeBlend?: (opts: { steps: number; smooth: boolean; separateLayers: boolean }, targetLayerId?: string) => void;
   onActivateStraightLineSplit?: () => void;
   isStraightLineSplitActive?: boolean;
   availableShapeLayers?: { id: string; name: string }[];
@@ -172,6 +175,7 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
   onExecuteJoinOrMergePoints,
   onClearJoinPointSelection,
   onShapeBooleanOp,
+  onShapeBlend,
   onActivateStraightLineSplit,
   isStraightLineSplitActive = false,
   availableShapeLayers = [],
@@ -199,6 +203,9 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
     initialSubTab ?? 'pen'
   );
   const [targetShapeLayerId, setTargetShapeLayerId] = useState<string>('');
+  const [blendSteps, setBlendSteps] = useState(8);
+  const [blendSmooth, setBlendSmooth] = useState(false);
+  const [blendSeparate, setBlendSeparate] = useState(false);
   React.useEffect(() => {
     if (initialSubTab) setSubTab(initialSubTab);
   }, [initialSubTab]);
@@ -958,7 +965,7 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
           </div>
 
           {/* Shape-from-Shape Cut / Divide & Straight-Line Split Card */}
-          {(onShapeBooleanOp || onActivateStraightLineSplit) && (
+          {(onShapeBooleanOp || onShapeBlend || onActivateStraightLineSplit) && (
             <div className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-panel)] p-2 flex flex-col gap-1.5">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-[9.5px] font-bold text-[var(--studio-text)] flex items-center gap-1">
@@ -1026,6 +1033,64 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
                   >
                     <Combine className="w-3 h-3 shrink-0" />
                     <span>توحيد</span>
+                  </button>
+                </div>
+              )}
+
+              {onShapeBlend && (
+                <div className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-surface)] p-1.5 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9.5px] font-bold text-[var(--studio-text)] flex items-center gap-1">
+                      <Blend className="w-3 h-3 text-[var(--studio-accent)]" />
+                      <span>مزج شكلين (Blend)</span>
+                    </span>
+                    <label className="flex items-center gap-1 text-[9px] text-[var(--studio-text)]" title="عدد الأشكال الوسيطة بين الشكلين">
+                      <span>الخطوات</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        value={blendSteps}
+                        disabled={blendSmooth}
+                        onChange={(e) => setBlendSteps(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                        className="w-12 text-[9px] bg-[var(--studio-panel)] border border-[var(--studio-border)] rounded px-1 py-0.5 text-[var(--studio-text)] disabled:opacity-40"
+                      />
+                    </label>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={60}
+                    value={Math.min(60, blendSteps)}
+                    disabled={blendSmooth}
+                    onChange={(e) => setBlendSteps(Number(e.target.value))}
+                    aria-label="عدد خطوات المزج"
+                    className="w-full accent-[var(--studio-accent)] disabled:opacity-40"
+                  />
+                  <div className="flex items-center gap-2 text-[9px] text-[var(--studio-text)]">
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" checked={blendSmooth} onChange={(e) => setBlendSmooth(e.target.checked)} />
+                      <span>تدرّج ناعم</span>
+                    </label>
+                    <label className="flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" checked={blendSeparate} onChange={(e) => setBlendSeparate(e.target.checked)} />
+                      <span>كل خطوة طبقة</span>
+                    </label>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={availableShapeLayers.length === 0}
+                    onClick={() =>
+                      onShapeBlend(
+                        { steps: blendSteps, smooth: blendSmooth, separateLayers: blendSeparate },
+                        targetShapeLayerId || undefined
+                      )
+                    }
+                    className="w-full px-2 py-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-panel)] hover:bg-[var(--studio-accent)]/15 hover:border-[var(--studio-accent)] disabled:opacity-40 text-[9.5px] font-bold text-[var(--studio-text)] flex items-center justify-center gap-1 cursor-pointer"
+                    title="الشكل الأول = المختار في القائمة (أو الطبقة تحت النشطة)، الشكل الثاني = الطبقة النشطة"
+                  >
+                    <Blend className="w-3 h-3 shrink-0" />
+                    <span>امزج: الشكل الأول ← الشكل الثاني</span>
                   </button>
                 </div>
               )}
