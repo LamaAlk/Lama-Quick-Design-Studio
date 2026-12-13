@@ -689,6 +689,24 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                onClick={handleAddStop}
+                disabled={gradient.stops.length >= 10}
+                title="إضافة نقطة لون للتدرج"
+                className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-[var(--studio-text)] hover:border-[var(--studio-accent)] disabled:opacity-40 whitespace-nowrap"
+              >
+                + نقطة
+              </button>
+              <button
+                type="button"
+                onClick={handleRemoveStop}
+                disabled={gradient.stops.length <= 2}
+                title="حذف النقطة المحددة (يبقى نقطتان على الأقل)"
+                className="px-1.5 py-0.5 rounded text-[10px] font-bold border bg-[var(--studio-surface)] border-[var(--studio-border)] text-rose-600 hover:border-rose-500 disabled:opacity-40 whitespace-nowrap"
+              >
+                − حذف النقطة
+              </button>
+              <button
+                type="button"
                 onClick={onActivateGradientTool}
                 title="Drag Gradient directly on canvas"
                 className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition-colors ${
