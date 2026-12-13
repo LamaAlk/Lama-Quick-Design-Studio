@@ -1732,8 +1732,9 @@ export default function App() {
   // Direct Page Width & Height Editing from Top Bar (centers existing artwork & EffectLayers cleanly!)
   const handleResizePage = useCallback(
     (nextWidth: number, nextHeight: number) => {
-      const w = Math.max(64, Math.min(4096, Math.round(nextWidth)));
-      const h = Math.max(64, Math.min(4096, Math.round(nextHeight)));
+      // بدون سقف جودة: أقصى ما يسمح به المتصفح للوحة الرسم
+      const w = Math.max(16, Math.min(16384, Math.round(nextWidth)));
+      const h = Math.max(16, Math.min(16384, Math.round(nextHeight)));
       if (w === currentPage.width && h === currentPage.height) return;
 
       pushHistory('Resize Page');
@@ -2111,22 +2112,23 @@ export default function App() {
       const url = URL.createObjectURL(file);
       img.onload = () => {
         pushHistory('Import Image');
+        // الصورة تُحفظ بدقتها الأصلية كاملة، وتُصغَّر للعرض فقط عبر مقياس الطبقة (بدون فقد جودة)
+        const natW = Math.max(1, img.naturalWidth || img.width);
+        const natH = Math.max(1, img.naturalHeight || img.height);
         const nl = createBlankRasterLayer(
-          currentPage.width,
-          currentPage.height,
+          natW,
+          natH,
           file.name.replace(/\.[^.]+$/, '') || 'Imported Image'
         );
-        const scale = Math.min(
-          currentPage.width / img.width,
-          currentPage.height / img.height,
-          1
-        );
-        const dw = Math.round(img.width * scale);
-        const dh = Math.round(img.height * scale);
-        const dx = Math.round((currentPage.width - dw) / 2);
-        const dy = Math.round((currentPage.height - dh) / 2);
+        const scale = Math.min(currentPage.width / natW, currentPage.height / natH, 1);
+        const dw = natW * scale;
+        const dh = natH * scale;
         const ctx = nl.canvas.getContext('2d');
-        if (ctx) ctx.drawImage(img, dx, dy, dw, dh);
+        if (ctx) ctx.drawImage(img, 0, 0, natW, natH);
+        nl.x = Math.round((currentPage.width - dw) / 2);
+        nl.y = Math.round((currentPage.height - dh) / 2);
+        nl.scaleX = scale;
+        nl.scaleY = scale;
         nl.originalCanvas = cloneCanvas(nl.canvas);
         mutateCurrentPage((p) => ({
           ...p,

@@ -232,7 +232,7 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
   };
 
   const handleSelectHex = (hex: string) => {
-    const parsed = hexToHsl(hex, color.a);
+    const parsed = hexToHsl(hex, color.a === 0 ? 100 : color.a);
     if (parsed) applyColorChange(parsed);
   };
 
@@ -580,6 +580,21 @@ export const ColorStudioPanel: React.FC<ColorStudioPanelProps> = ({
             data-preserve-size="true"
             className="flex flex-wrap gap-0 border border-[var(--studio-border)] rounded-[2px] overflow-hidden w-fit max-w-full"
           >
+            {/* بلا لون (شفاف) */}
+            <button
+              type="button"
+              onClick={() => onChangeColor({ ...color, a: 0 })}
+              title="بلا لون (شفاف)"
+              aria-label="بلا لون"
+              className={`relative w-[20px] h-[20px] p-0 m-0 block shrink-0 rounded-none border-0 cursor-pointer ${
+                color.a === 0 ? 'ring-2 ring-inset ring-[var(--studio-accent)] z-10' : ''
+              }`}
+              style={{
+                backgroundColor: '#ffffff',
+                backgroundImage:
+                  'linear-gradient(to top right, transparent calc(50% - 1px), #ef4444 calc(50% - 1px), #ef4444 calc(50% + 1px), transparent calc(50% + 1px))',
+              }}
+            />
             {activeSwatches.slice(0, 20).map((hex, i) => {
               const isSelected = hex.toLowerCase() === currentHex.toLowerCase();
               return (

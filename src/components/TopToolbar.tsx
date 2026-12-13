@@ -207,8 +207,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const commitPageSize = (rawW = draftW, rawH = draftH) => {
     const parsedW = Math.round(Number(rawW));
     const parsedH = Math.round(Number(rawH));
-    const clampedW = Number.isFinite(parsedW) && parsedW > 0 ? Math.max(64, Math.min(8192, parsedW)) : Math.round(pageWidth);
-    const clampedH = Number.isFinite(parsedH) && parsedH > 0 ? Math.max(64, Math.min(8192, parsedH)) : Math.round(pageHeight);
+    const clampedW = Number.isFinite(parsedW) && parsedW > 0 ? Math.max(16, Math.min(16384, parsedW)) : Math.round(pageWidth);
+    const clampedH = Number.isFinite(parsedH) && parsedH > 0 ? Math.max(16, Math.min(16384, parsedH)) : Math.round(pageHeight);
     setDraftW(String(clampedW));
     setDraftH(String(clampedH));
     if (clampedW !== Math.round(pageWidth) || clampedH !== Math.round(pageHeight)) {
