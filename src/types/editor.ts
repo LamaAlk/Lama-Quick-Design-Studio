@@ -83,6 +83,8 @@ export interface VectorPenSettings {
   pullMode: boolean; // Curve tension/slope pull mode (also toggled/held via Ctrl+D!)
   editCornersMode: boolean; // Post-drawing interactive corner/vertex & angle editing mode
   joinPointsMode?: boolean; // Select 2 points across shapes (or same path) to Connect or Merge/Weld
+  touchOffsetX?: number; // رسم بالإصبع: إزاحة الرسم عن الإصبع أفقياً (px شاشة)
+  touchOffsetY?: number; // رسم بالإصبع: إزاحة الرسم عن الإصبع عمودياً (px شاشة)
 }
 
 export interface VectorPointRef {

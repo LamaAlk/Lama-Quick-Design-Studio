@@ -458,6 +458,28 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     };
   };
 
+  // رسم البنتول بالإصبع: الرسم يبتعد عن موضع الإصبع بمقدار (X, Y) بكسل شاشة
+  const penOffsetActive = (e: { pointerType?: string }) =>
+    activeTool === 'vector-pen' &&
+    e.pointerType === 'touch' &&
+    Boolean(vectorPen.touchOffsetX || vectorPen.touchOffsetY);
+  const [penAim, setPenAim] = useState<{ x: number; y: number } | null>(null);
+  const pointerCanvasCoords = (e: { clientX: number; clientY: number; pointerType?: string }) => {
+    if (penOffsetActive(e)) {
+      return toCanvasCoords(e.clientX + (vectorPen.touchOffsetX || 0), e.clientY + (vectorPen.touchOffsetY || 0));
+    }
+    return toCanvasCoords(e.clientX, e.clientY);
+  };
+
+  // إصبع ثانٍ أثناء رسم البنتول: سحبه يحني آخر نقطة (مثل سحب المقبض)
+  const penCurveTouchRef = useRef<{
+    id: number;
+    sx: number;
+    sy: number;
+    idx: number;
+    base: BezierPoint;
+  } | null>(null);
+
   const resolveBooleanMode = (e: React.PointerEvent): SelectionBooleanMode => {
     const shift = e.shiftKey || virtualShiftRef.current;
     const ctrl = e.ctrlKey || e.metaKey || virtualCtrlRef.current;
@@ -515,6 +537,10 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
     if (e.pointerType !== 'touch' && !padSide) return;
 
+    if (penOffsetActive(e)) {
+      setPenAim({ x: e.clientX + (vectorPen.touchOffsetX || 0), y: e.clientY + (vectorPen.touchOffsetY || 0) });
+    }
+
     const pt = {
       id: e.pointerId,
       startX: e.clientX,
@@ -548,6 +574,23 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     const hasAnchoredPinky =
       pinkyAnchorIdRef.current !== null &&
       pinkyTouchesRef.current.has(pinkyAnchorIdRef.current);
+
+    if (!hasAnchoredPinky && all.length === 2 && activeTool === 'vector-pen' && vectorPenPoints.length > 0) {
+      // البنتول: الإصبع الثاني يحني آخر نقطة بدل تحريك مساحة العمل
+      const idx = vectorPenPoints.length - 1;
+      penCurveTouchRef.current = {
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        idx,
+        base: vectorPenPoints[idx],
+      };
+      interactionRef.current.active = false;
+      interactionRef.current.kind = 'none';
+      onSelectVectorPointIdx?.(idx);
+      e.stopPropagation();
+      return;
+    }
 
     if (!hasAnchoredPinky && all.length === 2) {
       // إصبعان: تحريك مساحة العمل + تكبير بالقرص
@@ -591,6 +634,34 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       return;
     }
     if (handMode) return;
+    if (e.pointerType === 'touch' && penOffsetActive(e)) {
+      setPenAim({ x: e.clientX + (vectorPen.touchOffsetX || 0), y: e.clientY + (vectorPen.touchOffsetY || 0) });
+    }
+    const curve = penCurveTouchRef.current;
+    if (curve && e.pointerType === 'touch') {
+      if (curve.id === e.pointerId) {
+        const canvas = compositeRef.current;
+        const rect = canvas?.getBoundingClientRect();
+        const k = rect && rect.width ? page.width / rect.width : 1;
+        const dx = (e.clientX - curve.sx) * k;
+        const dy = (e.clientY - curve.sy) * k;
+        const b = curve.base;
+        onChangeVectorPenPoints((prev) => {
+          if (curve.idx < 0 || curve.idx >= prev.length) return prev;
+          const next = [...prev];
+          next[curve.idx] = {
+            ...next[curve.idx],
+            outX: b.outX + dx,
+            outY: b.outY + dy,
+            inX: b.inX - dx,
+            inY: b.inY - dy,
+          };
+          return next;
+        });
+      }
+      e.stopPropagation();
+      return;
+    }
     const tracked = pinkyTouchesRef.current.get(e.pointerId);
     if (!tracked) return;
 
@@ -695,6 +766,15 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       e.stopPropagation();
       return;
     }
+    if (e.pointerType === 'touch') setPenAim(null);
+    if (penCurveTouchRef.current) {
+      pinkyTouchesRef.current.delete(e.pointerId);
+      if (penCurveTouchRef.current.id === e.pointerId || pinkyTouchesRef.current.size === 0) {
+        penCurveTouchRef.current = null;
+      }
+      e.stopPropagation();
+      return;
+    }
     if (!pinkyTouchesRef.current.has(e.pointerId)) return;
     pinkyTouchesRef.current.delete(e.pointerId);
 
@@ -736,7 +816,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       // ignore
     }
     activePointerIdRef.current = e.pointerId;
-    const { x, y } = toCanvasCoords(e.clientX, e.clientY);
+    const { x, y } = pointerCanvasCoords(e);
     const ctrl = e.ctrlKey || e.metaKey || virtualCtrlRef.current;
     const mode = resolveBooleanMode(e);
 
@@ -1792,7 +1872,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     ) {
       return;
     }
-    const { x, y } = toCanvasCoords(e.clientX, e.clientY);
+    const { x, y } = pointerCanvasCoords(e);
     setCursorPos({ x, y });
 
     if (activeTool === 'eyedropper') {
@@ -2404,7 +2484,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
     e.preventDefault();
     if (!activeLayer || activeLayer.locked) return;
     activePointerIdRef.current = e.pointerId;
-    const { x, y } = toCanvasCoords(e.clientX, e.clientY);
+    const { x, y } = pointerCanvasCoords(e);
     interactionRef.current = {
       active: true,
       kind: 'resize-layer',
@@ -2559,6 +2639,16 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       }}
       className="flex-1 min-w-0 min-h-0 bg-[var(--studio-bg)] relative overflow-hidden flex flex-col items-center justify-center p-3 md:p-6 touch-none"
     >
+      {/* مؤشر مكان الرسم المبتعد عن الإصبع (البنتول) */}
+      {penAim && (
+        <div
+          className="pointer-events-none z-[60]"
+          style={{ position: 'fixed', left: penAim.x - 10, top: penAim.y - 10, width: 20, height: 20 }}
+        >
+          <div className="absolute inset-0 rounded-full border-2 border-[#3B82F6] bg-[#3B82F6]/10" />
+          <div className="absolute left-1/2 top-1/2 w-1 h-1 -ml-0.5 -mt-0.5 rounded-full bg-[#3B82F6]" />
+        </div>
+      )}
       {/* Minimal Left Pinky-Rest Anchor Pad (Icon-Only) */}
       <div
         data-pinky-pad="left"

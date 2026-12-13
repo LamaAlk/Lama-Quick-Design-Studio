@@ -683,6 +683,50 @@ export const CalligraphyStudioControls: React.FC<CalligraphyStudioControlsProps>
             </div>
           </div>
 
+          {/* إزاحة الرسم عن الإصبع (رسم البنتول باللمس) */}
+          <div className="rounded-lg p-2 border border-[var(--studio-border)] bg-[var(--studio-panel)] flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-bold text-[10px]">بُعد الرسم عن الإصبع</span>
+              <button
+                type="button"
+                onClick={() => onChangeVectorPen({ touchOffsetX: 0, touchOffsetY: 0 })}
+                className="px-1.5 py-0.5 rounded border border-[var(--studio-border)] text-[9px] text-[var(--studio-text-muted)] cursor-pointer"
+              >
+                تصفير
+              </button>
+            </div>
+            {(
+              [
+                { key: 'touchOffsetX', label: 'X' },
+                { key: 'touchOffsetY', label: 'Y' },
+              ] as const
+            ).map((f) => (
+              <div key={f.key} className="flex items-center gap-1.5" dir="ltr">
+                <span className="w-3 font-mono font-bold text-[10px]">{f.label}</span>
+                <input
+                  type="range"
+                  min={-150}
+                  max={150}
+                  step={1}
+                  value={vectorPen[f.key] ?? 0}
+                  onChange={(e) => onChangeVectorPen({ [f.key]: Number(e.target.value) })}
+                  className="flex-1 studio-slider"
+                />
+                <input
+                  type="number"
+                  min={-300}
+                  max={300}
+                  value={vectorPen[f.key] ?? 0}
+                  onChange={(e) => onChangeVectorPen({ [f.key]: Number(e.target.value) || 0 })}
+                  className="w-12 px-1 py-0.5 rounded border border-[var(--studio-border)] bg-[var(--studio-input)] font-mono text-[10px] text-center"
+                />
+              </div>
+            ))}
+            <div className="text-[9px] leading-snug text-[var(--studio-text-muted)]">
+              الإصبع فقط (القلم بدون إزاحة). Y بالسالب = الرسم فوق الإصبع. إصبع ثانٍ يُسحب أثناء الرسم يحني آخر نقطة.
+            </div>
+          </div>
+
           {/* Ctrl+D Curve Pull / Tension Mode Card (iPad & Desktop) */}
           <button
             type="button"

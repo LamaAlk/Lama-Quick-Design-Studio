@@ -600,6 +600,8 @@ export default function App() {
     pullMode: false,
     editCornersMode: false,
     joinPointsMode: false,
+    touchOffsetX: 0,
+    touchOffsetY: -60,
   });
   const commitVectorPenRef = useRef<() => void>(() => {});
   const [patternBrush, setPatternBrush] = useState<PatternBrushSettings>({
