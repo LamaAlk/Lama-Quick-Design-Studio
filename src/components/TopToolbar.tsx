@@ -218,7 +218,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   return (
     <div className="fixed right-0 top-0 bottom-0 w-[50px] flex flex-col z-40 select-none">
       {/* Side Studio Bar (was the top header) */}
-      <header className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-l border-[var(--studio-border)] px-1 flex flex-col items-center justify-start gap-2 text-xs">
+      <header data-preserve-size="true" className="flex-1 min-h-0 bg-[var(--studio-topbar)] border-l border-[var(--studio-border)] px-1 flex flex-col items-center justify-start gap-2 text-xs">
         {/* Left: Brand Title */}
         <div
           title="Lama | Quick Design Studio"
