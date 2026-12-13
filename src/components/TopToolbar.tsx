@@ -211,6 +211,19 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     { label: 'شاشة عرض (16:9)', w: 1920, h: 1080 },
     { label: 'يوتيوب مصغّرة', w: 1280, h: 720 },
     { label: 'بوستر A4 عمودي', w: 1240, h: 1754 },
+    { label: 'آيباد برو 12.9 (عمودي)', w: 2048, h: 2732 },
+    { label: 'آيباد برو 12.9 (أفقي)', w: 2732, h: 2048 },
+    { label: 'آيباد برو 13 M4 (عمودي)', w: 2064, h: 2752 },
+    { label: 'آيباد برو 11 (عمودي)', w: 1668, h: 2388 },
+    { label: 'آيباد برو 11 (أفقي)', w: 2388, h: 1668 },
+    { label: 'آيباد إير 10.9 (عمودي)', w: 1640, h: 2360 },
+    { label: 'آيباد 10.2 (عمودي)', w: 1620, h: 2160 },
+    { label: 'آيباد ميني (عمودي)', w: 1488, h: 2266 },
+    { label: 'شاشة Full HD', w: 1920, h: 1080 },
+    { label: 'شاشة 2K', w: 2560, h: 1440 },
+    { label: 'صفحة ويب طويلة (لابتوب)', w: 1440, h: 4000 },
+    { label: 'صفحة ويب طويلة (شاشة كبيرة)', w: 1920, h: 5400 },
+    { label: 'صفحة ويب طويلة (جوال)', w: 390, h: 2400 },
   ];
 
   const isAr = lang === 'ar';
@@ -249,7 +262,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           {sizePresetsOpen && (
           <div
             dir="rtl"
-            className="absolute right-full top-0 mr-2 w-56 rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl p-2 flex flex-col gap-2 text-[11px] text-[var(--studio-text)] z-50"
+            className="absolute right-full top-0 mr-2 w-64 max-h-[85vh] overflow-y-auto rounded-xl bg-[var(--studio-surface)] border border-[var(--studio-border)] shadow-xl p-2 flex flex-col gap-2 text-[11px] text-[var(--studio-text)] z-50"
           >
 
           <div
