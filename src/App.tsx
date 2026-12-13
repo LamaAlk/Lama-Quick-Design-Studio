@@ -93,6 +93,7 @@ import { ColorStudioPanel } from './components/ColorStudioPanel';
 import { TopToolbar } from './components/TopToolbar';
 import { WorkspaceModeTabsBar } from './components/WorkspaceModeTabsBar';
 import { WebCodePanel } from './components/WebCodePanel';
+import { BlendShapesPanel } from './components/BlendShapesPanel';
 import { BottomInspectorBar } from './components/BottomInspectorBar';
 import { RightLayersSidebar } from './components/RightLayersSidebar';
 import { CanvasWorkspace } from './components/CanvasWorkspace';
@@ -4081,6 +4082,165 @@ export default function App() {
     [currentPage.layers, handleResetShapeToOutline, pushHistory, mutateCurrentPage]
   );
 
+  // ===== مزج شكلين (Blend مثل إليستريتور): أشكال وسيطة تتحول تدريجياً من الأول إلى الثاني =====
+  const blendableLayers = useMemo(
+    () =>
+      currentPage.layers.filter(
+        (l) =>
+          l.type === 'raster' &&
+          l.vectorStrokeMeta &&
+          ((l.vectorStrokeMeta.bezierPoints?.length ?? 0) >= 2 || l.vectorStrokeMeta.svgPathD || l.vectorStrokeMeta.svgMarkup)
+      ),
+    [currentPage.layers]
+  );
+
+  const handleBlendShapes = useCallback(
+    (idA: string, idB: string, steps: number) => {
+      const la = currentPage.layers.find((l) => l.id === idA);
+      const lb = currentPage.layers.find((l) => l.id === idB);
+      if (!la || !lb || la.type !== 'raster' || lb.type !== 'raster' || idA === idB) {
+        setToast('اختر شكلين مختلفين للمزج');
+        return;
+      }
+      const ea = buildEditableVector(la);
+      const eb = buildEditableVector(lb);
+      if (!ea || !eb) {
+        setToast('أحد الطبقتين ليس شكلاً فيكتور قابلاً للمزج');
+        return;
+      }
+      type P = { x: number; y: number };
+      const toPage = (l: typeof la, p: P): P => ({ x: (l.x || 0) + p.x * (l.scaleX || 1), y: (l.y || 0) + p.y * (l.scaleY || 1) });
+      const flatten = (pts: BezierPoint[], l: typeof la): P[] => {
+        const out: P[] = [];
+        const n = pts.length;
+        for (let i = 0; i < n; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % n];
+          const straight = a.outX === a.x && a.outY === a.y && b.inX === b.x && b.inY === b.y;
+          const seg = straight ? 1 : 24;
+          for (let k = 0; k < seg; k++) {
+            const t = k / seg;
+            const u = 1 - t;
+            const x = u * u * u * a.x + 3 * u * u * t * a.outX + 3 * u * t * t * b.inX + t * t * t * b.x;
+            const y = u * u * u * a.y + 3 * u * u * t * a.outY + 3 * u * t * t * b.inY + t * t * t * b.y;
+            out.push(toPage(l, { x, y }));
+          }
+        }
+        return out;
+      };
+      const resample = (poly: P[], N: number): P[] => {
+        const pts = [...poly, poly[0]];
+        const seg: number[] = [];
+        let total = 0;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+          seg.push(d);
+          total += d;
+        }
+        const out: P[] = [];
+        let i = 0;
+        let acc = 0;
+        for (let k = 0; k < N; k++) {
+          const target = (k / N) * total;
+          while (i < seg.length - 1 && acc + seg[i] < target) {
+            acc += seg[i];
+            i++;
+          }
+          const t = seg[i] ? (target - acc) / seg[i] : 0;
+          out.push({ x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, y: pts[i].y + (pts[i + 1].y - pts[i].y) * t });
+        }
+        return out;
+      };
+      const area = (poly: P[]) => {
+        let a = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const p = poly[i];
+          const q = poly[(i + 1) % poly.length];
+          a += p.x * q.y - q.x * p.y;
+        }
+        return a / 2;
+      };
+      const N = 240;
+      const A = resample(flatten(ea.points, la), N);
+      let B = resample(flatten(eb.points, lb), N);
+      if (Math.sign(area(A)) !== Math.sign(area(B))) B = B.reverse();
+      // محاذاة نقطة البداية لأقل التواء
+      let best = 0;
+      let bestCost = Infinity;
+      for (let off = 0; off < N; off += 2) {
+        let c = 0;
+        for (let i = 0; i < N; i += 4) {
+          const b = B[(i + off) % N];
+          c += Math.hypot(A[i].x - b.x, A[i].y - b.y);
+        }
+        if (c < bestCost) {
+          bestCost = c;
+          best = off;
+        }
+      }
+      B = B.map((_, i) => B[(i + best) % N]);
+
+      const layerColor = (l: typeof la, e: { settings: VectorPenSettings }) => {
+        const m = l.vectorStrokeMeta;
+        if (e.settings.fillEnabled) return e.settings.fillColor || m?.color || '#000000';
+        return e.settings.strokeColor || m?.color || '#000000';
+      };
+      const hexToRgb = (h: string) => {
+        const v = h.replace('#', '');
+        const f = v.length === 3 ? v.split('').map((c) => c + c).join('') : v.slice(0, 6);
+        const n = parseInt(f, 16) || 0;
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      };
+      const ca = hexToRgb(layerColor(la, ea));
+      const cb = hexToRgb(layerColor(lb, eb));
+      const filled = ea.settings.fillEnabled || eb.settings.fillEnabled;
+      const wA = ea.settings.strokeWidth || 2;
+      const wB = eb.settings.strokeWidth || 2;
+      const count = Math.max(1, Math.min(500, Math.round(steps)));
+
+      const canvas = createCanvas(currentPage.width, currentPage.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.lineJoin = 'round';
+      for (let k = 1; k <= count; k++) {
+        const t = k / (count + 1);
+        const col = `rgb(${ca.map((v, i) => Math.round(v + (cb[i] - v) * t)).join(',')})`;
+        ctx.beginPath();
+        for (let i = 0; i < N; i++) {
+          const x = A[i].x + (B[i].x - A[i].x) * t;
+          const y = A[i].y + (B[i].y - A[i].y) * t;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        if (filled) {
+          ctx.fillStyle = col;
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = wA + (wB - wA) * t;
+          ctx.stroke();
+        }
+      }
+      pushHistory('Blend Shapes');
+      const layer = createBlankRasterLayer(currentPage.width, currentPage.height, `مزج (${count} خطوة)`);
+      layer.canvas = canvas;
+      layer.originalCanvas = cloneCanvas(canvas);
+      // طبقة المزج بين الشكلين في الترتيب
+      mutateCurrentPage((p) => {
+        const ia = p.layers.findIndex((l) => l.id === idA);
+        const ib = p.layers.findIndex((l) => l.id === idB);
+        const pos = Math.max(ia, ib);
+        const next = [...p.layers];
+        next.splice(pos < 0 ? 0 : pos, 0, layer);
+        return { ...p, layers: next, activeLayerId: layer.id };
+      });
+      setRevision((r) => r + 1);
+      setToast(`تم المزج: ${count} شكل وسيط بين الشكلين`);
+    },
+    [currentPage.layers, currentPage.width, currentPage.height, buildEditableVector, pushHistory, mutateCurrentPage]
+  );
+
   const [shapeColorPopup, setShapeColorPopup] = useState<{ layerId: string; x: number; y: number } | null>(null);
 
   const handleUpdateSelectedVectorCorner = useCallback(
@@ -6194,6 +6354,12 @@ export default function App() {
 
               <div className="flex-1 flex flex-col min-h-0 overflow-y-auto studio-scrollbar">
                 {leftPanelTab === 'calligraphy' ? (
+                  <>
+                  <BlendShapesPanel
+                    layers={blendableLayers}
+                    activeLayerId={currentPage.activeLayerId}
+                    onBlend={handleBlendShapes}
+                  />
                   <CalligraphyStudioControls
                     onResetShape={() => handleResetShapeToOutline()}
                     layout="sidebar"
@@ -6287,6 +6453,7 @@ export default function App() {
                     }}
                     initialSubTab={vectorSubTabRequest}
                   />
+                  </>
                 ) : leftPanelTab === 'shapes' ? (
                   <VectorShapesPanel
                     activeColorHex={activeColorHex}
