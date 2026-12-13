@@ -539,6 +539,12 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   const hitTestLayer = (px: number, py: number, unit: number) => {
     for (const l of page.layers) {
       if (!l.visible || l.type !== 'raster') continue;
+      if (l.clipToBelow) {
+        // طبقة مقصوصة: تُحسب فقط داخل شكل الطبقة الأساس تحتها
+        const idx = page.layers.indexOf(l);
+        const base = page.layers.slice(idx + 1).find((b) => !b.clipToBelow);
+        if (!base || layerAlphaAt(base, px, py) <= 8) continue;
+      }
       if (layerAlphaAt(l, px, py) > 8) {
         // طرف أم داخل؟ نفحص حلقة حول النقطة
         const r = 7 * unit;
@@ -570,7 +576,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
 
     // نقرتان في وضع السهم: على الطرف = تحرير النقاط، في الداخل = نافذة اللون
     if (activeTool === 'move' && !handMode && !padSide && e.isPrimary) {
-      const insideUi = targetEl?.closest?.('button, input, select, textarea, [data-preserve-size="true"]');
+      const insideUi = targetEl?.closest?.('button, input, select, textarea, [role="menu"]');
       if (!insideUi) {
         const now = Date.now();
         const last = lastTapRef.current;
