@@ -299,6 +299,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
   }, [page.width, page.height]);
 
   // Pointer interaction state ref
+  // حالة مُثبِّت الفرشاة (تقليل التطعجات مع الحفاظ على الزوايا)
+  const brushStabRef = useRef({ key: NaN, sx: 0, sy: 0, ax: 0, ay: 0, dx: 0, dy: 0 });
   const interactionRef = useRef<{
     active: boolean;
     kind:
@@ -2145,13 +2147,48 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       activeStrokeLayerRef.current ??
       (activeLayer && activeLayer.type === 'raster' ? activeLayer : null);
     if (st.kind === 'brush' && strokeTarget) {
-      const segDist = Math.hypot(x - st.lastX, y - st.lastY);
+      // مُثبِّت الخط: التطعجات (رجفة اليد) تقل للنصف، والزوايا الحادة تبقى كما رُسمت
+      const stab = brushStabRef.current;
+      if (stab.key !== st.startX * 100003 + st.startY) {
+        stab.key = st.startX * 100003 + st.startY;
+        stab.sx = st.startX;
+        stab.sy = st.startY;
+        stab.ax = st.startX;
+        stab.ay = st.startY;
+        stab.dx = 0;
+        stab.dy = 0;
+      }
+      const mvx = x - stab.ax;
+      const mvy = y - stab.ay;
+      const mvLen = Math.hypot(mvx, mvy);
+      if (mvLen >= 6) {
+        const ux = mvx / mvLen;
+        const uy = mvy / mvLen;
+        const hasDir = stab.dx !== 0 || stab.dy !== 0;
+        // زاوية: انعطاف أكثر من 60° على مسافة واضحة → لا تنعيم عند الرأس
+        if (hasDir && ux * stab.dx + uy * stab.dy < 0.5) {
+          stab.sx = x;
+          stab.sy = y;
+        }
+        stab.dx = hasDir ? stab.dx * 0.5 + ux * 0.5 : ux;
+        stab.dy = hasDir ? stab.dy * 0.5 + uy * 0.5 : uy;
+        const dl = Math.hypot(stab.dx, stab.dy) || 1;
+        stab.dx /= dl;
+        stab.dy /= dl;
+        stab.ax = x;
+        stab.ay = y;
+      }
+      stab.sx += (x - stab.sx) * 0.35;
+      stab.sy += (y - stab.sy) * 0.35;
+      const bx = stab.sx + (x - stab.sx) * 0.5;
+      const by = stab.sy + (y - stab.sy) * 0.5;
+      const segDist = Math.hypot(bx - st.lastX, by - st.lastY);
       st.strokeDistance += segDist;
       const progress = Math.min(1, st.strokeDistance / 320);
       const lx0 = (st.lastX - strokeTarget.x) / strokeTarget.scaleX;
       const ly0 = (st.lastY - strokeTarget.y) / strokeTarget.scaleY;
-      const lx1 = (x - strokeTarget.x) / strokeTarget.scaleX;
-      const ly1 = (y - strokeTarget.y) / strokeTarget.scaleY;
+      const lx1 = (bx - strokeTarget.x) / strokeTarget.scaleX;
+      const ly1 = (by - strokeTarget.y) / strokeTarget.scaleY;
 
       if (activeTool === 'brush' && !strokeTarget.editMaskMode) {
         const pts = brushStrokePointsRef.current;
@@ -2168,8 +2205,8 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           : [...page.layers, strokeTarget];
         renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
       }
-      st.lastX = x;
-      st.lastY = y;
+      st.lastX = bx;
+      st.lastY = by;
       return;
     }
 
