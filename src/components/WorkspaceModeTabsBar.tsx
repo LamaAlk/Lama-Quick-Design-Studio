@@ -89,6 +89,7 @@ interface WorkspaceModeTabsBarProps {
   onSetCornerState?: (state: 'sharp' | 'smooth') => void;
   onSeparateVectorPoint?: () => void;
   onCutVectorSegment?: () => void;
+  showPointChipsOnDesktop?: boolean;
   onShapeBooleanOp?: (op: ShapeBooleanOp) => void;
   onShapeBlend?: (opts: { steps: number; smooth: boolean; separateLayers: boolean }) => void;
   canBooleanShapes?: boolean;
@@ -175,6 +176,7 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
   onSetCornerState,
   onSeparateVectorPoint,
   onCutVectorSegment,
+  showPointChipsOnDesktop = false,
   onShapeBooleanOp,
   onShapeBlend,
   canBooleanShapes = false,
@@ -283,6 +285,7 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
                 label="دمج/توصيل نقاط"
               />
             )}
+            <div className={showPointChipsOnDesktop ? 'contents' : 'contents md:hidden'}>
             {onAddVectorPoint && (
               <QuickChip
                 disabled={vectorPenPointCount < 2}
@@ -333,6 +336,7 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
                 label="قطع خط"
               />
             )}
+            </div>
             {vectorPen && onChangeVectorPen && (
               <div
                 data-preserve-size="true"

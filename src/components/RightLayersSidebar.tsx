@@ -55,6 +55,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { VectorPointStrip, VectorPointToolsProps } from './VectorPointStrip';
 
 interface RightLayersSidebarProps {
   layers: EditorLayer[];
@@ -147,6 +148,7 @@ interface RightLayersSidebarProps {
   onRestoreOriginalLayer?: (id: string) => void;
   onStartEyedropperForReplace?: () => void;
   onOpenLeather3D?: () => void;
+  vectorPointTools?: VectorPointToolsProps;
   initialTab?: 'layers' | 'effects' | '3d' | 'code';
   onChangeDrawerTab?: (tab: 'layers' | 'effects' | '3d' | 'code') => void;
   zoom?: number;
@@ -203,6 +205,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
   onRestoreOriginalLayer,
   onStartEyedropperForReplace,
   onOpenLeather3D,
+  vectorPointTools,
   initialTab = 'layers',
   onChangeDrawerTab,
   zoom = 1,
@@ -775,7 +778,7 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
       {/* Main Upper Area: Vertical Studio Strip + Layers/Effects Drawer */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {!compact && (
-          <div className="w-10 shrink-0 bg-[var(--studio-strip-bg)] border-r border-[var(--studio-strip-border)] flex flex-col items-center py-3 gap-3">
+          <div className={`w-10 shrink-0 bg-[var(--studio-strip-bg)] border-r border-[var(--studio-strip-border)] flex flex-col items-center ${vectorPointTools ? 'py-1 gap-1' : 'py-3 gap-3'}`}>
             <button
               type="button"
               onClick={() => setDrawerTab('layers')}
@@ -859,6 +862,8 @@ export const RightLayersSidebar: React.FC<RightLayersSidebarProps> = ({
             >
               <Hand className="w-4 h-4" />
             </button>
+
+            {vectorPointTools && <VectorPointStrip {...vectorPointTools} />}
 
             <div className="mt-auto flex flex-col items-center gap-2 pb-1">
               {onChangeZoom && (

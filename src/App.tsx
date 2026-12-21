@@ -6135,6 +6135,23 @@ export default function App() {
     if (t !== 'crop-rect') setPendingCropRect(null);
   };
 
+  const selectedVectorPoint =
+    selectedVectorPointIdx !== null ? vectorPenPoints[selectedVectorPointIdx] : undefined;
+  const vectorPointTools = {
+    vectorPenPointCount: vectorPenPoints.length,
+    selectedPointCurved: selectedVectorPoint ? isPointCurved(selectedVectorPoint) : null,
+    selectedPointSharp: Boolean(
+      selectedVectorPoint &&
+        !isPointCurved(selectedVectorPoint) &&
+        (selectedVectorPoint.cornerStyle ?? vectorPen.cornerStyle) === 'sharp'
+    ),
+    onAddVectorPoint: handleAddVectorPoint,
+    onRemoveVectorPoint: handleRemoveVectorPoint,
+    onSetCornerState: handleSetCornerState,
+    onSeparateVectorPoint: handleSeparateVectorPoint,
+    onCutVectorSegment: handleCutVectorSegment,
+  };
+
   return (
     <div
       className={`${
@@ -6408,23 +6425,8 @@ export default function App() {
         )}
         onEditVectorCorners={handleEditVectorCorners}
         onToggleJoinPointsMode={handleToggleJoinPointsMode}
-        selectedPointCurved={
-          selectedVectorPointIdx !== null && vectorPenPoints[selectedVectorPointIdx]
-            ? isPointCurved(vectorPenPoints[selectedVectorPointIdx])
-            : null
-        }
-        selectedPointSharp={(() => {
-          const pt =
-            selectedVectorPointIdx !== null ? vectorPenPoints[selectedVectorPointIdx] : undefined;
-          return Boolean(
-            pt && !isPointCurved(pt) && (pt.cornerStyle ?? vectorPen.cornerStyle) === 'sharp'
-          );
-        })()}
-        onAddVectorPoint={handleAddVectorPoint}
-        onRemoveVectorPoint={handleRemoveVectorPoint}
-        onSetCornerState={handleSetCornerState}
-        onSeparateVectorPoint={handleSeparateVectorPoint}
-        onCutVectorSegment={handleCutVectorSegment}
+        {...vectorPointTools}
+        showPointChipsOnDesktop={!rightPanelOpen}
         onShapeBooleanOp={handleShapeBooleanOp}
                     onShapeBlend={handleShapeBlend}
         canBooleanShapes={
@@ -6979,6 +6981,9 @@ export default function App() {
         <div className={`${rightPanelOpen ? 'hidden md:flex' : 'hidden'} shrink-0`}>
           <RightLayersSidebar
             {...sharedRightProps}
+            vectorPointTools={
+              activeTool === 'vector-pen' || workspaceTab === 'vector' ? vectorPointTools : undefined
+            }
             initialTab={rightDrawerTab}
             onChangeDrawerTab={setRightDrawerTab}
             zoom={canvasZoom}
