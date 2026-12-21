@@ -1799,7 +1799,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           if (compositeRef.current) {
             const layersToDraw = page.layers.some((l) => l.id === targetLayer!.id)
               ? page.layers
-              : [...page.layers, targetLayer];
+              : [targetLayer, ...page.layers];
             renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
           }
         }
@@ -1852,7 +1852,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       if (compositeRef.current) {
         const layersToDraw = page.layers.some((l) => l.id === targetLayer!.id)
           ? page.layers
-          : [...page.layers, targetLayer];
+          : [targetLayer, ...page.layers];
         renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
       }
 
@@ -2202,7 +2202,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
       if (compositeRef.current) {
         const layersToDraw = page.layers.some((l) => l.id === strokeTarget.id)
           ? page.layers
-          : [...page.layers, strokeTarget];
+          : [strokeTarget, ...page.layers];
         renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
       }
       st.lastX = bx;
@@ -2239,7 +2239,7 @@ export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({
           if (compositeRef.current) {
             const layersToDraw = page.layers.some((l) => l.id === strokeTarget.id)
               ? page.layers
-              : [...page.layers, strokeTarget];
+              : [strokeTarget, ...page.layers];
             renderComposite(compositeRef.current, layersToDraw, page.width, page.height);
           }
         }

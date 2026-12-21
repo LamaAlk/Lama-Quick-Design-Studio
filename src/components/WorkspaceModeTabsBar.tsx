@@ -11,6 +11,12 @@ import {
   BookOpen,
   Box,
   Check,
+  CircleMinus,
+  CirclePlus,
+  Minus,
+  Spline,
+  Triangle,
+  Unlink2,
   Crop,
   Download,
   Eraser,
@@ -75,6 +81,14 @@ interface WorkspaceModeTabsBarProps {
   canEditActiveVectorCorners?: boolean;
   onEditVectorCorners?: () => void;
   onToggleJoinPointsMode?: () => void;
+  /** null = لا توجد نقطة محددة */
+  selectedPointCurved?: boolean | null;
+  selectedPointSharp?: boolean;
+  onAddVectorPoint?: () => void;
+  onRemoveVectorPoint?: () => void;
+  onSetCornerState?: (state: 'sharp' | 'smooth') => void;
+  onSeparateVectorPoint?: () => void;
+  onCutVectorSegment?: () => void;
   onShapeBooleanOp?: (op: ShapeBooleanOp) => void;
   onShapeBlend?: (opts: { steps: number; smooth: boolean; separateLayers: boolean }) => void;
   canBooleanShapes?: boolean;
@@ -154,6 +168,13 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
   canEditActiveVectorCorners = false,
   onEditVectorCorners,
   onToggleJoinPointsMode,
+  selectedPointCurved = null,
+  selectedPointSharp = false,
+  onAddVectorPoint,
+  onRemoveVectorPoint,
+  onSetCornerState,
+  onSeparateVectorPoint,
+  onCutVectorSegment,
   onShapeBooleanOp,
   onShapeBlend,
   canBooleanShapes = false,
@@ -225,6 +246,8 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
       {/* Seamless Elevated Surface Strip Merging Directly Under the Active Curved Tab */}
       <div
         className={`bg-[var(--studio-surface)] px-3 flex items-center gap-1 overflow-x-auto no-scrollbar ${
+          activeTab === 'vector' ? 'flex-wrap ' : ''
+        }${
           activeTab === 'all' ? 'h-[3px]' : 'py-1'
         }`}
       >
@@ -258,6 +281,56 @@ export const WorkspaceModeTabsBar: React.FC<WorkspaceModeTabsBarProps> = ({
                 onClick={onToggleJoinPointsMode}
                 icon={<Link2 className="w-3 h-3" />}
                 label="دمج/توصيل نقاط"
+              />
+            )}
+            {onAddVectorPoint && (
+              <QuickChip
+                disabled={vectorPenPointCount < 2}
+                onClick={onAddVectorPoint}
+                icon={<CirclePlus className="w-3 h-3" />}
+                label="إضافة نقطة"
+              />
+            )}
+            {onRemoveVectorPoint && (
+              <QuickChip
+                disabled={selectedPointCurved === null || vectorPenPointCount <= 2}
+                onClick={onRemoveVectorPoint}
+                icon={<CircleMinus className="w-3 h-3" />}
+                label="إزالة نقطة"
+              />
+            )}
+            {onSetCornerState && (
+              <>
+                <QuickChip
+                  active={selectedPointSharp}
+                  disabled={selectedPointCurved === null}
+                  onClick={() => onSetCornerState('sharp')}
+                  icon={<Triangle className="w-3 h-3" />}
+                  label="زاوية حادة"
+                />
+                <QuickChip
+                  active={selectedPointCurved === true}
+                  disabled={selectedPointCurved === null}
+                  onClick={() => onSetCornerState('smooth')}
+                  icon={<Spline className="w-3 h-3" />}
+                  label="زاوية منحنية"
+                />
+              </>
+            )}
+            {onSeparateVectorPoint && (
+              <QuickChip
+                disabled={selectedPointCurved === null}
+                onClick={onSeparateVectorPoint}
+                icon={<Unlink2 className="w-3 h-3" />}
+                label="فصل نقطة"
+              />
+            )}
+            {onCutVectorSegment && (
+              <QuickChip
+                disabled={selectedPointCurved === null}
+                onClick={onCutVectorSegment}
+                icon={<Minus className="w-3 h-3" />}
+                label="قطع خط"
               />
             )}
             {vectorPen && onChangeVectorPen && (

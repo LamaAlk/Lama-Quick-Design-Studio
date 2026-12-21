@@ -124,6 +124,14 @@ import {
   renderVectorPenToCanvas,
   splitVectorPolygonByLine,
 } from './utils/vectorPenMath';
+import {
+  addPointOnSegment,
+  cutSegmentAfter,
+  isPointCurved,
+  PathBreak,
+  separateAtPoint,
+  setCornerState,
+} from './utils/vectorPointOps';
 import { extractSvgShapesFromText, pathDToBezierSubpaths } from './utils/svgBulkImport';
 import {
   booleanDivideCanvases,
@@ -1877,7 +1885,7 @@ export default function App() {
                 return { ...p, layers: nextLayers, activeLayerId: partA.id };
               }
             }
-            return { ...p, layers: [...p.layers, partA, partB], activeLayerId: partA.id };
+            return { ...p, layers: [partA, partB, ...p.layers], activeLayerId: partA.id };
           });
           setVectorPenPoints([]);
           setEditingVectorLayerId(null);
@@ -3277,7 +3285,7 @@ export default function App() {
     );
     mutateCurrentPage((p) => ({
       ...p,
-      layers: [...p.layers, newLayer],
+      layers: [newLayer, ...p.layers],
       activeLayerId: newLayer.id,
     }));
     return newLayer;
@@ -4298,6 +4306,118 @@ export default function App() {
     setSelectedVectorPointIdx(null);
   }, [selectedVectorPointIdx]);
 
+  // ===== أدوات النقاط في شريط الفيكتور =====
+  const enterPointEdit = () => {
+    setActiveTool('vector-pen');
+    setJoinPointSelection([]);
+    setVectorPen((prev) => ({ ...prev, editCornersMode: true, pullMode: false, joinPointsMode: false }));
+  };
+
+  const handleAddVectorPoint = () => {
+    const res = addPointOnSegment(vectorPenPoints, vectorPen.closed, selectedVectorPointIdx);
+    if (!res) return;
+    enterPointEdit();
+    setVectorPenPoints(res.points);
+    setSelectedVectorPointIdx(res.index);
+    setToast('تمت إضافة نقطة');
+  };
+
+  const handleRemoveVectorPoint = () => {
+    const idx = selectedVectorPointIdx;
+    if (idx === null || idx >= vectorPenPoints.length || vectorPenPoints.length <= 2) return;
+    const next = vectorPenPoints.filter((_, i) => i !== idx);
+    enterPointEdit();
+    setVectorPenPoints(next);
+    if (next.length < 3) setVectorPen((prev) => ({ ...prev, closed: false }));
+    setSelectedVectorPointIdx(Math.min(idx, next.length - 1));
+    setToast('تمت إزالة النقطة');
+  };
+
+  const handleSetCornerState = (state: 'sharp' | 'smooth') => {
+    const idx = selectedVectorPointIdx;
+    if (idx === null || !vectorPenPoints[idx]) return;
+    enterPointEdit();
+    setVectorPenPoints(
+      setCornerState(vectorPenPoints, vectorPen.closed, idx, state, vectorPen.cornerStyle)
+    );
+    setToast(state === 'sharp' ? 'الزاوية حادة' : 'الزاوية منحنية');
+  };
+
+  // بعد الفصل أو القطع: الجزء الأول يبقى قيد التحرير، والثاني (إن وجد) يصير طبقة جديدة في الأعلى
+  const applyPathBreak = (res: PathBreak, message: string) => {
+    const settings: VectorPenSettings = {
+      ...vectorPen,
+      closed: false,
+      fillEnabled: false,
+      strokeEnabled: true,
+      strokeColor: vectorPen.strokeEnabled
+        ? vectorPen.strokeColor
+        : vectorPen.fillColor || activeColorHex,
+      editCornersMode: true,
+      pullMode: false,
+      joinPointsMode: false,
+    };
+    if (res.extra) {
+      const saved: VectorPenSettings = { ...settings, editCornersMode: false };
+      const pathD = buildVectorPenSvgPath(res.extra, false, saved.cornerStyle, saved.cornerRadius);
+      const canvas = createCanvas(currentPage.width, currentPage.height);
+      const ctx = canvas.getContext('2d');
+      if (ctx) renderVectorPenToCanvas(ctx, pathD, saved.strokeColor, saved);
+      const layer = createBlankRasterLayer(currentPage.width, currentPage.height, 'خط فيكتور (جزء مفصول)');
+      layer.canvas = canvas;
+      layer.originalCanvas = cloneCanvas(canvas);
+      layer.vectorStrokeMeta = {
+        kind: 'path',
+        points: [],
+        svgPathD: pathD,
+        svgMarkup: buildVectorPenSvgDocument(
+          pathD,
+          currentPage.width,
+          currentPage.height,
+          saved.strokeColor,
+          saved
+        ),
+        color: saved.strokeColor,
+        brushSnapshot: { ...brush },
+        bezierPoints: res.extra.map((pt) => ({ ...pt })),
+        vectorPenSettings: saved,
+      };
+      pushHistory('Split Vector Path');
+      mutateCurrentPage((p) => ({ ...p, layers: [layer, ...p.layers] }));
+    }
+    setActiveTool('vector-pen');
+    setJoinPointSelection([]);
+    setVectorPenPoints(res.main);
+    setVectorPen(settings);
+    setSelectedVectorPointIdx(0);
+    setToast(message);
+  };
+
+  const handleSeparateVectorPoint = () => {
+    if (selectedVectorPointIdx === null) return;
+    const res = separateAtPoint(
+      vectorPenPoints,
+      vectorPen.closed,
+      selectedVectorPointIdx,
+      18 / canvasZoom
+    );
+    if (!res) {
+      setToast('هذه نقطة طرفية — اختر نقطة في وسط الخط لفصلها');
+      return;
+    }
+    applyPathBreak(res, 'تم فصل النقطة — اسحب أحد الطرفين');
+  };
+
+  const handleCutVectorSegment = () => {
+    if (selectedVectorPointIdx === null) return;
+    const res = cutSegmentAfter(vectorPenPoints, vectorPen.closed, selectedVectorPointIdx);
+    if (!res) {
+      setToast('لا يمكن قطع الخط الوحيد');
+      return;
+    }
+    applyPathBreak(res, 'تم قطع الخط');
+  };
+
   // Vector Pen Drawing: Commit live path (preserving full editable corners for post-drawing editing!)
   const handleCommitVectorPen = useCallback(() => {
     if (vectorPenPoints.length < 2) {
@@ -4388,7 +4508,7 @@ export default function App() {
 
       mutateCurrentPage((p) => ({
         ...p,
-        layers: [...p.layers, newLayer],
+        layers: [newLayer, ...p.layers],
         activeLayerId: newLayer.id,
       }));
       setToast(
@@ -4603,7 +4723,7 @@ export default function App() {
       layer.originalCanvas = cloneCanvas(canvas);
       mutateCurrentPage((p) => ({
         ...p,
-        layers: [...p.layers, layer],
+        layers: [layer, ...p.layers],
         activeLayerId: layer.id,
       }));
       if (fromLivePen) {
@@ -4703,7 +4823,7 @@ export default function App() {
             pushHistory('Image to Vector Shapes');
             mutateCurrentPage((p) => ({
               ...p,
-              layers: [...p.layers, ...newLayers],
+              layers: [...[...newLayers].reverse(), ...p.layers],
               activeLayerId: newLayers[newLayers.length - 1].id,
             }));
             setActiveTool('move');
@@ -4747,7 +4867,7 @@ export default function App() {
           };
           mutateCurrentPage((p) => ({
             ...p,
-            layers: [...p.layers, layer],
+            layers: [layer, ...p.layers],
             activeLayerId: layer.id,
           }));
           setActiveTool('move');
@@ -4901,7 +5021,7 @@ export default function App() {
       };
       mutateCurrentPage((p) => ({
         ...p,
-        layers: [...p.layers, fx],
+        layers: [fx, ...p.layers],
         activeLayerId: fx.id,
       }));
       setActiveTool('move');
@@ -4948,7 +5068,7 @@ export default function App() {
         };
         mutateCurrentPage((p) => ({
           ...p,
-          layers: [...p.layers, layer],
+          layers: [layer, ...p.layers],
           activeLayerId: layer.id,
         }));
         setActiveTool('move');
@@ -5023,7 +5143,7 @@ export default function App() {
           pushHistory('Insert 3-Layer SVG Material');
           mutateCurrentPage((p) => ({
             ...p,
-            layers: [...p.layers, ...createdLayers],
+            layers: [...[...createdLayers].reverse(), ...p.layers],
             activeLayerId: createdLayers[createdLayers.length - 1].id,
           }));
           setActiveTool('move');
@@ -6288,6 +6408,23 @@ export default function App() {
         )}
         onEditVectorCorners={handleEditVectorCorners}
         onToggleJoinPointsMode={handleToggleJoinPointsMode}
+        selectedPointCurved={
+          selectedVectorPointIdx !== null && vectorPenPoints[selectedVectorPointIdx]
+            ? isPointCurved(vectorPenPoints[selectedVectorPointIdx])
+            : null
+        }
+        selectedPointSharp={(() => {
+          const pt =
+            selectedVectorPointIdx !== null ? vectorPenPoints[selectedVectorPointIdx] : undefined;
+          return Boolean(
+            pt && !isPointCurved(pt) && (pt.cornerStyle ?? vectorPen.cornerStyle) === 'sharp'
+          );
+        })()}
+        onAddVectorPoint={handleAddVectorPoint}
+        onRemoveVectorPoint={handleRemoveVectorPoint}
+        onSetCornerState={handleSetCornerState}
+        onSeparateVectorPoint={handleSeparateVectorPoint}
+        onCutVectorSegment={handleCutVectorSegment}
         onShapeBooleanOp={handleShapeBooleanOp}
                     onShapeBlend={handleShapeBlend}
         canBooleanShapes={
